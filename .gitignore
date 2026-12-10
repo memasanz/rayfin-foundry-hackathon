@@ -15,6 +15,12 @@ apm_modules/
 !.env.example
 !.env.sample
 
+# Organizer-specific infrastructure inputs and deployment outputs
+/infra/*.local.json
+/infra/main.json
+/infra/resources.json
+/infra/*.local.bicepparam
+
 # Local app
 /spend-diagnostic-jennyney/
 

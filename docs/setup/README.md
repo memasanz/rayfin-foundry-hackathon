@@ -1,5 +1,7 @@
 # 1. Setup Tooling
 
+**Organizers:** provision the shared resources and SPA registration with the [fresh-environment setup guide](../organizer/README.md) before participants start.
+
 1. [Local](#local-tools)
 2. [Fabric](#fabric-tools)
 3. [Foundry](#foundry-tools)
@@ -13,6 +15,7 @@ Install missing tools before the hackathon, starting with **Node.js**, which inc
 | Node.js and npm | Node 20 or later; use a supported LTS release | Rayfin CLI, app builds, and tests | [Node.js](https://nodejs.org/en/download) | `node -v`, `npm -v` |
 | Git | Current | Clone the hackathon repository | [Git](https://git-scm.com/install/) | `git --version` |
 | Azure CLI | Current | Entra tokens for Fabric, Power BI, OneLake, and SQL | [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) | `az version` |
+| Foundry Dev Pack | Required for Foundry agent exercises | Installs Azure Developer CLI (`azd`) and its Foundry AI extension (`azd ai`), plus Foundry skills and integrations | [Windows](../install/foundry-devpack-windows.md) / [macOS](../install/foundry-devpack-macos.md) | `azd version`, `azd ai agent --help` |
 | Python | 3.10 or later | Agent tasks such as reading Excel files and calling REST APIs | [Python](https://www.python.org/downloads/) | `python --version` |
 | Azure Functions Core Tools | v4; required for Foundry agent integration | Generate function types with `npx rayfin dev functions apply` | [Core Tools](https://learn.microsoft.com/azure/azure-functions/functions-run-local#install-the-azure-functions-core-tools) | `func --version` |
 
@@ -29,6 +32,10 @@ in this repository and use their requirements.
 
 Detect my operating system and shell. Run version and PATH checks for
 Node.js, npm, Git, Azure CLI, Python, and Azure Functions Core Tools.
+Check Azure Developer CLI with azd version and its Foundry AI extension
+with azd ai agent --help. Both are required for the Foundry agent exercises
+and are installed by Foundry Dev Pack. Confirm that the extension command
+returns help, not an unavailable-command error.
 If python is unavailable, try python3 on macOS or py -3 on Windows.
 Compare the installed versions with the stated requirements.
 Run npm view @microsoft/create-rayfin version to check package access
@@ -67,7 +74,7 @@ Choose your tool and operating system:
 
 ### Foundry Tools
 
-Install **Foundry Dev Pack** for Foundry command-line tools, the Microsoft Foundry Skill, and editor integrations. This is separate from the Fabric and Power BI skills above. See Microsoft's official [Prepare your development environment](https://learn.microsoft.com/en-us/azure/foundry/how-to/develop/install-cli-sdk?tabs=windows%2Cpython%2Cazd-ai) guide for details.
+**Foundry Dev Pack is a prerequisite for the Foundry agent exercises.** Install it before the hackathon to get Azure Developer CLI (`azd`), its Foundry AI extension (`azd ai`), the Microsoft Foundry Skill, and editor integrations. Verify the command-line tools with `azd version` and `azd ai agent --help`. This is separate from the Fabric and Power BI skills above. See Microsoft's official [Prepare your development environment](https://learn.microsoft.com/en-us/azure/foundry/how-to/develop/install-cli-sdk?tabs=windows%2Cpython%2Cazd-ai) guide for details.
 
 | Tool | Windows | macOS |
 |---|---|---|

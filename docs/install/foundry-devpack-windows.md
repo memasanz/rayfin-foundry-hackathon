@@ -39,13 +39,14 @@ The installer places the **Microsoft Foundry Skill** in `%USERPROFILE%\.agents\s
 
 Save your work, **close all VS Code windows**, and reopen VS Code so it picks up PATH changes. Open the hackathon folder and a new PowerShell terminal.
 
-Check that the Foundry agent commands are available:
+Check that Azure Developer CLI and its Foundry AI extension are available:
 
 ```powershell
+azd version
 azd ai agent --help
 ```
 
-You should see command help rather than a command-not-found error. If the command is still unavailable, review the installer output and contact the organizer.
+You should see the installed `azd` version and Foundry agent command help rather than a command-not-found error. If either command is unavailable, review the installer output and contact the organizer.
 
 In VS Code, look for the **Microsoft Foundry** extension in the Activity Bar or check the Extensions view for **Microsoft Foundry Toolkit**.
 

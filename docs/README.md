@@ -9,4 +9,6 @@ Start with **Setup Tooling**, then follow the exercises in order:
 
 Looking for a specific tool? See the [installation guides](install/README.md).
 
+Organizing in a fresh tenant/subscription? See [Organizer: provision a fresh environment](organizer/README.md) for Bicep, Fabric workspace setup, SPA registration and callback scripts.
+
 [Back to the hackathon](../README.md)

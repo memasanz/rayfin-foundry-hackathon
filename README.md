@@ -14,6 +14,8 @@ The exercises guide you from **Excel data -> Fabric semantic model -> interactiv
 
 ## Let's get started
 
+**Organizers setting up a new environment:** use the [Bicep and PowerShell provisioning guide](docs/organizer/README.md) before participants begin.
+
 1. **[Setup Tooling](docs/setup/README.md)** - Prepare your local, Fabric, and Foundry tools.
 2. **[Build our App](docs/build-app/README.md)** - Create a semantic model in Fabric, build the app, and refine a visualization.
 3. **[Build a Foundry Agent](docs/foundry-agent/README.md)** - Create and test an agent, then connect it to your Fabric app.

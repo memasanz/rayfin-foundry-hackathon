@@ -15,6 +15,24 @@ Create a Spend Copilot that answers questions about your existing semantic model
 
 Reuse your alias, tenant, Fabric workspace, and semantic model from the app exercises. Choose an agent name; the organizer supplies a Foundry project endpoint and an available model deployment. The agent should ask for any missing new inputs. For tool installation, see [Foundry Tools](../setup/README.md#foundry-tools).
 
+### Participant access
+
+| Access | Scope | Purpose / owner |
+|---|---|---|
+| Foundry User | Shared Foundry account | Builder group: create/test agents and use models |
+| Cognitive Services OpenAI Contributor | Shared Foundry account | Builder group: deploy/manage OpenAI models |
+| Foundry Project Manager | Existing hackathon project | Builder group: create project-scoped Fabric IQ connections |
+| Fabric Member | Hackathon Fabric workspace | Builder group: build semantic models and apps |
+| Fabric entitlement and Power BI Pro or PPU | Participant account | Assigned separately for the required Fabric/Power BI authoring |
+| SPA registration, sign-in enablement, consent and callbacks | Entra tenant / shared SPA | Lab administrator; participants need no Entra admin or app-registration ownership |
+| Fabric IQ tenant OAuth setup or admin consent, if required | Entra tenant | Lab administrator; participants authenticate as themselves |
+
+See the [organizer's permission checklist](../organizer/README.md#participant-permissions).
+
+Use the provided `gpt-6.2-astra` or `gpt-6.2-sol` deployment for this exercise. If you choose to deploy another model for experimentation, first agree the model, capacity/quota and cost with the organizer, use an alias-named deployment in the existing account, and do not modify or delete shared deployments. Having permission is not approval to incur additional costs; the agent prompt below does not deploy another model.
+
+Create your own alias-named Fabric IQ connection in the existing **project**, using your signed-in Fabric identity and the supported delegated authentication flow. Do not create an account-wide shared connection or reuse an organizer's token. If authentication needs tenant-level configuration or admin consent, stop for the lab administrator.
+
 ### Agent creation prompt
 
 Fill in any new inputs you already know and paste this into your coding agent:
@@ -22,13 +40,18 @@ Fill in any new inputs you already know and paste this into your coding agent:
 ```text
 Create a read-only Spend Copilot agent in an existing Microsoft Foundry
 project using the supplied project endpoint and model deployment.
-Do not create a new Foundry project or provision new Foundry resources.
+Do not create a new Foundry account, project, or model deployment.
 Use our existing Northwind semantic model, with Fabric IQ as its only
 external tool.
 Reuse our existing alias, tenant ID, Fabric workspace, and semantic model
 from this conversation. Do not ask for values already provided.
 Use the installed skills, the requested agent name, and my alias for
 connection names.
+Create the Fabric IQ connection in this existing project, not at account
+scope, using my signed-in user's delegated Fabric identity. Do not use
+the organizer's identity. If connection creation is denied or requires
+tenant OAuth setup or admin consent, stop and report the required action
+to the lab administrator; do not broaden permissions or create Entra apps.
 
 Answers should use live model evidence, respect the connected user's
 permissions and requested business-unit filters, and cite the measures
@@ -90,6 +113,8 @@ Add a Spend Copilot chat panel alongside the app's existing dashboards.
 The organizer supplies an approved **single-tenant SPA client ID** with delegated Foundry access (`https://ai.azure.com/user_impersonation`) and any required consent. They must register the exact deployed HTTPS redirect URI required by the implemented sign-in flow as a SPA redirect URI. Use the app's hosting URL, not the Fabric portal URL.
 
 Each user needs permission to invoke the agent and access the model. The Foundry sign-in is separate from the dashboard's Fabric sign-in. No client secret is needed.
+
+Organizers can use the [environment setup and SPA callback scripts](../organizer/README.md#5-create-the-shared-foundry-spa-registration) to create the registration and append each deployed app's hosting root without removing existing callbacks.
 
 For the MSAL implementation, follow the official [popup-relay configuration](https://github.com/AzureAD/microsoft-authentication-library-for-js/blob/dev/lib/msal-browser/docs/configuration.md#popup-relay-for-cross-origin-iframes), [redirect-bridge guidance](https://github.com/AzureAD/microsoft-authentication-library-for-js/blob/dev/lib/msal-browser/docs/redirect-bridge.md), and [memory-cache restrictions](https://github.com/AzureAD/microsoft-authentication-library-for-js/blob/dev/lib/msal-browser/docs/caching.md#cache-storage).
 

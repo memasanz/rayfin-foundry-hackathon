@@ -33,13 +33,14 @@ The Dev Pack does **not** install VS Code or GitHub Copilot App.
 
 Save your work and **fully quit VS Code with Command+Q**, then reopen it so it picks up PATH changes. Open the hackathon folder and a new terminal. Closing a window alone does not necessarily quit VS Code.
 
-Check that the Foundry agent commands are available:
+Check that Azure Developer CLI and its Foundry AI extension are available:
 
 ```bash
+azd version
 azd ai agent --help
 ```
 
-You should see command help rather than a command-not-found error. If the command is still unavailable, follow any PATH instructions printed by the installer or contact the organizer.
+You should see the installed `azd` version and Foundry agent command help rather than a command-not-found error. If either command is unavailable, follow any PATH instructions printed by the installer or contact the organizer.
 
 In VS Code, look for the **Microsoft Foundry** extension in the Activity Bar or check the Extensions view for **Microsoft Foundry Toolkit**.
 
