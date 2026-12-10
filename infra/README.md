@@ -2,7 +2,9 @@
 
 **You do not need to edit the Bicep files.** Put deployment settings in `.env` and resource settings in JSON.
 
-Creates a resource group, Foundry account/project, GPT-6.2 Astra/Sol deployments, and Fabric capacity. **Workspace access, SPA registration and Rayfin app deployment are separate steps.**
+Bicep creates a resource group, Foundry account/project, GPT-6.2 Astra/Sol deployments, and Fabric capacity (compute). **It does not create the Fabric workspace.** Use the PowerShell scripts below for that.
+
+Full setup order: [Azure resources -> workspace/access -> SPA -> apps -> callbacks](../scripts/README.md).
 
 ## 1. Before you start
 
@@ -75,8 +77,25 @@ For a fresh environment, expect **six creates**: the resource group, Foundry acc
 
 Keep the same names and settings for reruns; do not create another environment to recover from a partial failure.
 
-## 5. Finish setup and control costs
+## 5. Create the Fabric workspace
 
-Continue with [workspace and Foundry access](../docs/organizer/README.md#4-set-up-foundry-and-fabric-access), then [admin-run SPA setup](../docs/organizer/README.md#5-create-the-shared-foundry-spa-registration). Bicep does not assign participant roles.
+**After Azure deployment, run `scripts\Set-HackathonAccess.ps1`.** It creates the workspace on your capacity and sets participant access.
+
+| Script | Purpose |
+|---|---|
+| `Set-HackathonAccess.ps1` | Normal setup: create the workspace, grant builder-group Member access and assign Foundry roles |
+| `Set-HackathonWorkspace.ps1` | Fabric-only helper, called automatically by the access script; do not run both |
+
+You need a workspace name, the builder security-group object ID, and the required Fabric/Azure permissions. Follow the [workspace setup commands](../docs/organizer/README.md#4-set-up-foundry-and-fabric-access); they read the deployed resource IDs for you. Save the returned workspace ID for reruns.
+
+### Why not Bicep?
+
+Bicep deploys the Azure [Fabric capacity resource](https://learn.microsoft.com/azure/templates/microsoft.fabric/capacities). There is no native ARM workspace resource; workspace creation uses the separate [Fabric REST API](https://learn.microsoft.com/rest/api/fabric/core/workspaces/create-workspace).
+
+Bicep could invoke a deployment script to call that API, but it would still need Fabric authentication and permissions. We keep that work in PowerShell instead.
+
+## 6. Finish setup and control costs
+
+Continue with [admin-run SPA setup](../docs/organizer/README.md#5-create-the-shared-foundry-spa-registration), then the app exercises and callback registration. See the [script order](../scripts/README.md).
 
 **Capacity bills while active, even when nobody uses it.** Plan pause/resume times in Azure; these templates do not schedule them. Pausing interrupts Fabric workloads and can settle outstanding usage charges. Storage and model inference are billed separately.

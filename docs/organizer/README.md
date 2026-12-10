@@ -2,6 +2,8 @@
 
 Run this before participants start [Setup Tooling](../setup/README.md). These files prepare a new environment; they do not deploy participant apps, agents, lakehouses or semantic models.
 
+For the setup sequence and workspace-creation scripts, see the [script order](../../scripts/README.md).
+
 | File | Purpose |
 |---|---|
 | `infra/main.bicep` | Subscription deployment: dedicated resource group and the resources below |
