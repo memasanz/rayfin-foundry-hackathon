@@ -97,7 +97,7 @@ if (-not (Test-Path .\infra\main.parameters.local.json)) {
 }
 ```
 
-In `infra\.env`, set `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` and `AZURE_DEPLOYMENT_NAME` using unquoted `KEY=VALUE` lines. In `infra\main.parameters.local.json`, replace **every** placeholder under `parameters` and set `fabricSku` and `modelCapacity` after sizing. See the [short settings guide](../../infra/README.md#2-choose-your-settings).
+In `infra\.env`, set `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` and `AZURE_DEPLOYMENT_NAME` using unquoted `KEY=VALUE` lines. The JSON example has pilot settings filled in; in `infra\main.parameters.local.json`, replace `<ORGANIZER_UPN>` and review the resource names, regions, `fabricSku` and `modelCapacity`. See the [short settings guide](../../infra/README.md#2-choose-your-settings).
 
 Load those settings and sign into the intended tenant:
 
@@ -116,7 +116,7 @@ az cognitiveservices usage list --location $settings.parameters.foundryLocation.
 
 Confirm both exact model names, versions, deployment SKUs and available quota in the target subscription. The template defaults to `GlobalStandard`; choose `DataZoneStandard` or `Standard` only if both models support it in the chosen region. Check data-residency requirements before choosing global deployment. Model capacity is in **model-specific deployment units**, not raw tokens per minute. If access/quota is unavailable, request it or choose another approved region; do not silently substitute models.
 
-The example's model capacity of `1` is an illustrative starting value, not a validated event-size recommendation. The two deployments share the configured capacity value; Azure still applies each model's own quota/unit conversion.
+The example uses `westus3`, `F32` and `300` capacity units per model as pilot starting points, not a validated concurrency guarantee. The two deployments share the configured capacity value; Azure still applies each model's own quota/unit conversion.
 
 The JSON is a standard ARM/Bicep parameter file; deployment context belongs only in `.env`. If upgrading from the earlier combined JSON, copy the three context values into `.env`, remove the JSON's `deployment` section, and restore `$schema` and `contentVersion` as shown in the example. Preserve your resource parameters.
 

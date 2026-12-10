@@ -33,7 +33,7 @@ Open `infra\.env` and fill in these **unquoted** `KEY=VALUE` lines:
 
 The script reads `.env` as data, not executable PowerShell. Blank lines and full-line `#` comments are allowed.
 
-Open `infra\main.parameters.local.json`. Replace every placeholder under `parameters`. **Only Bicep resource settings belong in this JSON file.**
+The JSON example includes the pilot settings. In `infra\main.parameters.local.json`, replace `<ORGANIZER_UPN>` with your capacity administrator's tenant sign-in name, then review the other values below. **Only Bicep resource settings belong in this JSON file.**
 
 | Under `parameters` | What to enter |
 |---|---|
@@ -43,7 +43,7 @@ Open `infra\main.parameters.local.json`. Replace every placeholder under `parame
 | `namePrefix` | 2-16 lowercase letters/numbers; start with a letter |
 | `fabricAdminUpns` | Capacity administrators' tenant sign-in names, inside the existing array |
 | `fabricSku` | `F32` for a pilot; consider `F64` for the event after testing |
-| `modelCapacity` | Units **per model**, not raw tokens/minute; `1` is only a placeholder starting value |
+| `modelCapacity` | `300` units **per model**, not raw tokens/minute; confirm quota before deploying |
 | `modelDeploymentSku` | Keep `GlobalStandard` unless another supported option is approved |
 | `astraModelVersion`, `solModelVersion` | Keep the supplied versions if available in your subscription |
 
