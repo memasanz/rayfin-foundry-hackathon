@@ -6,6 +6,7 @@ Run this before participants start [Setup Tooling](../setup/README.md). These fi
 |---|---|
 | `infra/main.bicep` | Subscription deployment: dedicated resource group and the resources below |
 | `infra/resources.bicep` | Foundry account/project, GPT-6.2 Astra/Sol deployments, and Fabric capacity; no Azure RBAC assignments |
+| `scripts/Deploy-Hackathon.ps1` | Read tenant/subscription/deployment settings from the local JSON file; preview by default or deploy with explicit confirmation |
 | `scripts/Set-HackathonAccess.ps1` | Separate access-setup command: assign Foundry roles and create/verify the Fabric workspace with builder-group Member access |
 | `scripts/Set-HackathonWorkspace.ps1` | Fabric-only helper called by the access script; no need to run it separately |
 | `scripts/Set-HackathonSpaRegistration.ps1` | Create a single-tenant SPA and enterprise application, or update one by client ID; optional targeted admin consent |
@@ -85,31 +86,35 @@ Require aliases on participant deployments/connections, protect shared resources
 
 The default deployments are **`gpt-6.2-astra`** and **`gpt-6.2-sol`**, both pinned to **`2026-11-17`**, with automatic model-version upgrades disabled. See the [current model documentation](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure#gpt-62) and [region/deployment-type availability](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability). Documentation is not proof of subscription access or quota.
 
-From the repository root, replace the placeholders with confirmed inputs:
+From the repository root, create a local settings file without overwriting an existing one:
 
 ```powershell
-$tenantId = '<TENANT_ID>'
-$subscriptionId = '<SUBSCRIPTION_ID>'
-$foundryLocation = '<FOUNDRY_REGION>'
-$deploymentName = 'rayfin-hackathon'
+if (-not (Test-Path .\infra\main.parameters.local.json)) {
+    Copy-Item .\infra\main.parameters.example.json .\infra\main.parameters.local.json
+}
+```
 
-az login --tenant $tenantId
-az account set --subscription $subscriptionId
-az account show --query '{subscription:id,tenant:tenantId}' --output table
+Edit the local copy. Under `deployment`, set `tenantId`, `subscriptionId` and `deploymentName`. Under `parameters`, replace **every** placeholder and set `fabricSku` and `modelCapacity` after sizing. See the [short settings guide](../../infra/README.md#2-choose-your-settings).
 
-az cognitiveservices model list --location $foundryLocation `
-    --subscription $subscriptionId --output json
-az cognitiveservices usage list --location $foundryLocation `
-    --subscription $subscriptionId --output table
+Load those settings and sign into the intended tenant:
+
+```powershell
+$settings = Get-Content .\infra\main.parameters.local.json -Raw | ConvertFrom-Json
+az login --tenant $settings.deployment.tenantId
+az account show --subscription $settings.deployment.subscriptionId `
+    --query '{subscription:id,tenant:tenantId}' --output table
+
+az cognitiveservices model list --location $settings.parameters.foundryLocation.value `
+    --subscription $settings.deployment.subscriptionId --output json
+az cognitiveservices usage list --location $settings.parameters.foundryLocation.value `
+    --subscription $settings.deployment.subscriptionId --output table
 ```
 
 Confirm both exact model names, versions, deployment SKUs and available quota in the target subscription. The template defaults to `GlobalStandard`; choose `DataZoneStandard` or `Standard` only if both models support it in the chosen region. Check data-residency requirements before choosing global deployment. Model capacity is in **model-specific deployment units**, not raw tokens per minute. If access/quota is unavailable, request it or choose another approved region; do not silently substitute models.
 
-```powershell
-Copy-Item .\infra\main.parameters.example.json .\infra\main.parameters.local.json
-```
+The example's model capacity of `1` is an illustrative starting value, not a validated event-size recommendation. The two deployments share the configured capacity value; Azure still applies each model's own quota/unit conversion.
 
-Edit the local copy. Replace **every** placeholder and set `fabricSku` and `modelCapacity` after sizing. The example's model capacity of `1` is an illustrative starting value, not a validated event-size recommendation. The two deployments share the configured capacity value; Azure still applies each model's own quota/unit conversion.
+The JSON is a combined settings file for `Deploy-Hackathon.ps1`, not a native ARM parameter file. The wrapper passes only `parameters` to Bicep through a temporary file, removed afterward. Existing local files need the new `deployment` section; do not overwrite their resource settings.
 
 Participant group IDs are **not Bicep parameters**. Supply the builder group and, optionally, a distinct runtime consumer group to the PowerShell access step below. See the permission tables above for all assignments.
 
@@ -117,29 +122,20 @@ Local parameter/deployment-output files named `infra/*.local.json` are ignored b
 
 ## 3. Preview, approve and deploy Azure resources
 
-Compile and preview before obtaining deployment approval:
+Preview before obtaining deployment approval. The Azure CLI compiles Bicep as part of the preview:
 
 ```powershell
-az bicep build --file .\infra\main.bicep --stdout | Out-Null
-az deployment sub what-if --name $deploymentName --location $foundryLocation `
-    --subscription $subscriptionId --template-file .\infra\main.bicep `
-    --parameters '@.\infra\main.parameters.local.json'
+.\scripts\Deploy-Hackathon.ps1
 ```
 
 Stop on errors. Review the resource group, names, model versions/quotas, public network access, capacity administrators and Fabric SKU. **Obtain explicit approval before running the deployment below.** The Fabric capacity starts incurring charges when created, and model inference is billed separately. Do not run deployment commands merely to validate these files. Foundry RBAC and workspace Member access are configured separately in step 4.
 
 ```powershell
-az deployment sub create --name $deploymentName --location $foundryLocation `
-    --subscription $subscriptionId --template-file .\infra\main.bicep `
-    --parameters '@.\infra\main.parameters.local.json'
-if ($LASTEXITCODE -ne 0) { throw 'Azure deployment failed; inspect the deployment before continuing.' }
-
-$outputsJson = az deployment sub show --name $deploymentName `
-    --subscription $subscriptionId --query properties.outputs --output json
-if ($LASTEXITCODE -ne 0) { throw 'Cannot read deployment outputs.' }
-$outputs = ($outputsJson -join "`n") | ConvertFrom-Json
+$outputs = .\scripts\Deploy-Hackathon.ps1 -Deploy
 $outputs
 ```
+
+The wrapper verifies the target subscription's tenant, explicitly scopes Azure calls, and asks for confirmation before deploying. It does not change the default subscription or run access/SPA setup.
 
 Reuse the same deployment name, parameters and resource group for reruns. Stable resource names prevent duplicate resources. If a deployment partially fails, inspect it and rerun with the original inputs rather than creating another environment.
 
@@ -152,8 +148,9 @@ Run this **separately after deployment**, signed in as the authorized access-set
 Supply one builder security group object ID for all assignments in the participant table above. The capacity's Azure resource ID is not its Fabric capacity GUID; the helper resolves the GUID through Fabric and verifies that the capacity is Active.
 
 ```powershell
+az account set --subscription $settings.deployment.subscriptionId
 $accessParameters = @{
-    TenantId = $tenantId
+    TenantId = $settings.deployment.tenantId
     FoundryProjectResourceId = $outputs.foundryProjectResourceId.value
     CapacityResourceId = $outputs.fabricCapacityResourceId.value
     DisplayName = '<NEW_FABRIC_WORKSPACE_NAME>'
@@ -197,7 +194,7 @@ This command does not deploy Bicep, create users/groups, assign licenses, or con
 The **lab administrator**, not each participant, performs this section. Preview first, then rerun without `-WhatIf` after approval:
 
 ```powershell
-$spa = .\scripts\Set-HackathonSpaRegistration.ps1 -TenantId $tenantId `
+$spa = .\scripts\Set-HackathonSpaRegistration.ps1 -TenantId $settings.deployment.tenantId `
     -DisplayName '<EVENT_SPA_DISPLAY_NAME>' -WhatIf
 ```
 
@@ -216,7 +213,7 @@ The script discovers the Foundry API and delegated scope from the target tenant 
 To grant tenant-wide consent explicitly, an authorized administrator can run:
 
 ```powershell
-.\scripts\Set-HackathonSpaRegistration.ps1 -TenantId $tenantId `
+.\scripts\Set-HackathonSpaRegistration.ps1 -TenantId $settings.deployment.tenantId `
     -ClientId '<CREATED_SPA_CLIENT_ID>' -GrantAdminConsent
 ```
 
@@ -229,7 +226,7 @@ Updates require `-ClientId`. A duplicate display name is rejected instead of gue
 The participant supplies their actual deployed Rayfin hosting URL to the **lab administrator**, who runs this only after that URL exists:
 
 ```powershell
-.\scripts\Add-HackathonSpaCallback.ps1 -TenantId $tenantId `
+.\scripts\Add-HackathonSpaCallback.ps1 -TenantId $settings.deployment.tenantId `
     -ClientId '<CREATED_SPA_CLIENT_ID>' `
     -FabricEndpoint '<ACTUAL_DEPLOYED_HTTPS_APP_HOSTING_URL>' -WhatIf
 ```
@@ -257,10 +254,11 @@ az bicep build --file .\infra\main.bicep --stdout | Out-Null
 az bicep lint --file .\infra\main.bicep
 .\scripts\tests\Set-HackathonSpaRegistration.Tests.ps1
 .\scripts\tests\Set-HackathonWorkspace.Tests.ps1
+.\scripts\tests\Deploy-Hackathon.Tests.ps1
 git diff --check
 ```
 
-The PowerShell tests replace Azure CLI with an offline stand-in; no live account or external test framework is needed. The workspace test script also exercises the combined access command. Together they verify additive registration changes, consent opt-in, callback validation, tenant/capacity checks, builder/runtime/consumer role scopes, workspace-role preservation, `-WhatIf`, reruns and partial-failure recovery. They do not validate live service availability or tenant permissions.
+The PowerShell tests replace Azure CLI with an offline stand-in; no live account or external test framework is needed. The workspace test script also exercises the combined access command. Together they verify additive registration changes, consent opt-in, callback validation, tenant/capacity checks, builder/runtime/consumer role scopes, workspace-role preservation, preview-only defaults, explicit deployment, temporary-file cleanup, `-WhatIf`, reruns and partial-failure recovery. They do not validate live service availability or tenant permissions.
 
 After the event, review costs and explicitly approve capacity suspension or resource cleanup. No automatic suspension, deletion, consent revocation or app-registration removal is included.
 

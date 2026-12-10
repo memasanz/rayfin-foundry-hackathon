@@ -10,20 +10,6 @@ Creates a resource group, Foundry account/project, GPT-6.2 Astra/Sol deployments
 - Have an organizer confirm Azure permissions, model availability/quota, Fabric features, licensing and budget. See the [organizer guide](../docs/organizer/README.md#1-confirm-inputs-permissions-and-tenant-readiness).
 - Run all commands below in **PowerShell from the repository root**, not the `infra` folder.
 
-Sign into the intended tenant and subscription. Replace the placeholders:
-
-```powershell
-$tenantId = '<TENANT_ID>'
-$subscriptionId = '<SUBSCRIPTION_ID>'
-$deploymentName = 'rayfin-hackathon'
-
-az login --tenant $tenantId
-az account set --subscription $subscriptionId
-az account show --query '{subscription:name,subscriptionId:id,tenantId:tenantId}' --output table
-```
-
-**Check the displayed tenant and subscription before continuing. Stop if any command fails.**
-
 ## 2. Choose your settings
 
 Create a local settings file only if you do not already have one:
@@ -36,7 +22,15 @@ if (-not (Test-Path .\infra\main.parameters.local.json)) {
 
 Open `infra\main.parameters.local.json`. Replace every placeholder:
 
-| Setting | What to enter |
+| Under `deployment` | What to enter |
+|---|---|
+| `tenantId` | Your Entra tenant ID |
+| `subscriptionId` | The Azure subscription to deploy into |
+| `deploymentName` | Keep `rayfin-hackathon`, or choose a stable deployment name |
+
+These settings are read by the PowerShell wrapper, not Bicep. **Use the wrapper below; do not pass this combined file directly to `az deployment`.**
+
+| Under `parameters` | What to enter |
 |---|---|
 | `resourceGroupName` | A new resource group name, such as `rg-rayfin-hackathon` |
 | `foundryLocation` | Foundry region supporting both models |
@@ -57,17 +51,10 @@ The capacity administrator can differ from the deployer. This setting does **not
 ## 3. Preview without deploying
 
 ```powershell
-$settings = Get-Content .\infra\main.parameters.local.json -Raw | ConvertFrom-Json
-$location = $settings.parameters.foundryLocation.value
-
-az bicep build --file .\infra\main.bicep --stdout | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Bicep build failed.' }
-
-az deployment sub what-if --name $deploymentName --location $location `
-    --subscription $subscriptionId --template-file .\infra\main.bicep `
-    --parameters '@.\infra\main.parameters.local.json'
-if ($LASTEXITCODE -ne 0) { throw 'Preview failed. Do not deploy.' }
+.\scripts\Deploy-Hackathon.ps1
 ```
+
+The script checks your sign-in against the file, prints the target, and previews changes. If sign-in is needed, follow the `az login --tenant ...` instruction it reports, then rerun. It never switches your default subscription.
 
 For a fresh environment, expect **six creates**: the resource group, Foundry account, project, two model deployments and Fabric capacity. Review any unexpected updates or deletions. A successful preview does not prove participant access or workload readiness.
 
@@ -75,17 +62,12 @@ For a fresh environment, expect **six creates**: the resource group, Foundry acc
 
 **This starts billable resources. Obtain approval for the preview and costs first.**
 
-In the same PowerShell session:
-
 ```powershell
-az deployment sub create --name $deploymentName --location $location `
-    --subscription $subscriptionId --template-file .\infra\main.bicep `
-    --parameters '@.\infra\main.parameters.local.json'
-if ($LASTEXITCODE -ne 0) { throw 'Deployment failed. Inspect the error before rerunning.' }
-
-az deployment sub show --name $deploymentName --subscription $subscriptionId `
-    --query properties.outputs --output json
+$outputs = .\scripts\Deploy-Hackathon.ps1 -Deploy
+$outputs
 ```
+
+The script asks for confirmation before creating or updating resources. Without `-Deploy`, it only previews.
 
 Keep the same names and settings for reruns; do not create another environment to recover from a partial failure.
 
