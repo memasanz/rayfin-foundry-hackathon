@@ -7,7 +7,7 @@
     "fabricLocation": { "value": "westus3" },
     "namePrefix": { "value": "rayfinhack" },
     "fabricAdminUpns": { "value": ["<ORGANIZER_UPN>"] },
-    "fabricSku": { "value": "F32" },
+    "fabricSku": { "value": "F16" },
     "modelCapacity": { "value": 300 },
     "modelDeploymentSku": { "value": "GlobalStandard" },
     "astraModelVersion": { "value": "2026-11-17" },

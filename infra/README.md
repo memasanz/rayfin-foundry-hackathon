@@ -68,8 +68,7 @@ For a fresh environment, expect **six creates**: the resource group, Foundry acc
 **This starts billable resources. Obtain approval for the preview and costs first.**
 
 ```powershell
-$outputs = .\scripts\Deploy-Hackathon.ps1 -Deploy
-$outputs
+.\scripts\Deploy-Hackathon.ps1 -Deploy
 ```
 
 The script asks for confirmation before creating or updating resources. Without `-Deploy`, it only previews.

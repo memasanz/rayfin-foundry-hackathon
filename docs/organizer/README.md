@@ -135,8 +135,7 @@ Preview before obtaining deployment approval. The Azure CLI compiles Bicep as pa
 Stop on errors. Review the resource group, names, model versions/quotas, public network access, capacity administrators and Fabric SKU. **Obtain explicit approval before running the deployment below.** The Fabric capacity starts incurring charges when created, and model inference is billed separately. Do not run deployment commands merely to validate these files. Foundry RBAC and workspace Member access are configured separately in step 4.
 
 ```powershell
-$outputs = .\scripts\Deploy-Hackathon.ps1 -Deploy
-$outputs
+.\scripts\Deploy-Hackathon.ps1 -Deploy
 ```
 
 The wrapper verifies the target subscription's tenant, explicitly scopes Azure calls, and asks for confirmation before deploying. It does not change the default subscription or run access/SPA setup.
@@ -151,12 +150,19 @@ Run this **separately after deployment**, signed in as the authorized access-set
 
 Supply one builder security group object ID for all assignments in the participant table above. The capacity's Azure resource ID is not its Fabric capacity GUID; the helper resolves the GUID through Fabric and verifies that the capacity is Active.
 
+Read the resource IDs from the completed deployment, then preview access setup. This lookup does not redeploy resources.
+
 ```powershell
 az account set --subscription $deployment.AZURE_SUBSCRIPTION_ID
+$resourcesJson = az deployment sub show --name $deployment.AZURE_DEPLOYMENT_NAME `
+    --subscription $deployment.AZURE_SUBSCRIPTION_ID --query properties.outputs --output json
+if ($LASTEXITCODE -ne 0) { throw 'Cannot read deployment resource IDs. Stop before setting access.' }
+$resources = ($resourcesJson -join "`n") | ConvertFrom-Json
+
 $accessParameters = @{
     TenantId = $deployment.AZURE_TENANT_ID
-    FoundryProjectResourceId = $outputs.foundryProjectResourceId.value
-    CapacityResourceId = $outputs.fabricCapacityResourceId.value
+    FoundryProjectResourceId = $resources.foundryProjectResourceId.value
+    CapacityResourceId = $resources.fabricCapacityResourceId.value
     DisplayName = '<NEW_FABRIC_WORKSPACE_NAME>'
     BuilderGroupObjectId = '<BUILDER_SECURITY_GROUP_OBJECT_ID>'
 }
