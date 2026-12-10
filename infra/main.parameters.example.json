@@ -1,9 +1,6 @@
 {
-  "deployment": {
-    "tenantId": "<TENANT_ID>",
-    "subscriptionId": "<SUBSCRIPTION_ID>",
-    "deploymentName": "rayfin-hackathon"
-  },
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
   "parameters": {
     "resourceGroupName": { "value": "<NEW_RESOURCE_GROUP_NAME>" },
     "foundryLocation": { "value": "<FOUNDRY_REGION>" },

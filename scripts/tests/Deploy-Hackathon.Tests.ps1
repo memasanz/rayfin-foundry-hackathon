@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 $deploymentScript = Join-Path (Split-Path $PSScriptRoot -Parent) 'Deploy-Hackathon.ps1'
 $exampleFile = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'infra\main.parameters.example.json'
 $settingsFile = Join-Path ([IO.Path]::GetTempPath()) ("hackathon deployment $([guid]::NewGuid()).json")
+$envFile = Join-Path ([IO.Path]::GetTempPath()) ("hackathon deployment $([guid]::NewGuid()).env")
+$scriptParameters = @{ ParametersFile = $settingsFile; EnvFile = $envFile }
 
 function Assert {
     param([bool] $Condition, [string] $Message)
@@ -21,10 +23,21 @@ function Save-Settings {
     [IO.File]::WriteAllText($settingsFile, ($script:settings | ConvertTo-Json -Depth 20))
 }
 
+function Save-Environment {
+    $lines = foreach ($key in @('AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID', 'AZURE_DEPLOYMENT_NAME')) {
+        if ($script:environment.ContainsKey($key)) { "$key=$($script:environment[$key])" }
+    }
+    [IO.File]::WriteAllLines($envFile, [string[]] $lines)
+}
+
 function Reset-State {
     $script:settings = Get-Content -LiteralPath $exampleFile -Raw | ConvertFrom-Json
-    $script:settings.deployment.tenantId = '11111111-1111-1111-1111-111111111111'
-    $script:settings.deployment.subscriptionId = '22222222-2222-2222-2222-222222222222'
+    $script:environment = @{
+        AZURE_TENANT_ID = '11111111-1111-1111-1111-111111111111'
+        AZURE_SUBSCRIPTION_ID = '22222222-2222-2222-2222-222222222222'
+        AZURE_DEPLOYMENT_NAME = 'rayfin-hackathon'
+    }
+    Save-Environment
     $script:settings.parameters.resourceGroupName.value = 'event'
     $script:settings.parameters.foundryLocation.value = 'westus3'
     $script:settings.parameters.fabricLocation.value = 'westus3'
@@ -35,11 +48,12 @@ function Reset-State {
     Save-Settings
     $global:HackathonDeploymentTestState = @{
         Account = @{
-            tenantId = $script:settings.deployment.tenantId
-            id = $script:settings.deployment.subscriptionId
+            tenantId = $script:environment.AZURE_TENANT_ID
+            id = $script:environment.AZURE_SUBSCRIPTION_ID
             environmentName = 'AzureCloud'
         }
-        ExpectedSubscription = $script:settings.deployment.subscriptionId
+        ExpectedSubscription = $script:environment.AZURE_SUBSCRIPTION_ID
+        ExpectedParametersFile = $settingsFile
         Calls = @()
         Files = @()
         FailOperation = ''
@@ -66,6 +80,7 @@ function az {
     Assert ($arguments[[Array]::IndexOf($arguments, '--location') + 1] -eq 'westus3') 'Location was not read.'
     $path = $arguments[[Array]::IndexOf($arguments, '--parameters') + 1].Substring(1)
     $state.Files += $path
+    Assert ($path -eq $state.ExpectedParametersFile) 'The original Bicep parameter file was not used.'
     $body = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
     Assert (-not $body.deployment -and $body.'$schema' -like '*deploymentParameters.json#') 'Invalid ARM parameter envelope.'
     Assert ($body.parameters.modelCapacity.value -eq 300) 'Resource parameters were not preserved.'
@@ -79,70 +94,91 @@ function az {
     }
 }
 
-function Assert-CleanedUp {
-    foreach ($path in $global:HackathonDeploymentTestState.Files) {
-        Assert (-not (Test-Path -LiteralPath $path)) 'Temporary ARM parameters were not removed.'
-    }
-}
-
 try {
     Reset-State
-    & $deploymentScript -ParametersFile $settingsFile | Out-Null
+    & $deploymentScript @scriptParameters | Out-Null
     Assert ($global:HackathonDeploymentTestState.Calls.Count -eq 2) 'Default preview made unexpected calls.'
     Assert ($global:HackathonDeploymentTestState.Calls[1][2] -eq 'what-if') 'Default action was not a preview.'
-    Assert-CleanedUp
 
     Reset-State
-    & $deploymentScript -ParametersFile $settingsFile -WhatIf | Out-Null
+    & $deploymentScript @scriptParameters -WhatIf | Out-Null
     Assert ($global:HackathonDeploymentTestState.Calls[1][2] -eq 'what-if') '-WhatIf changed the preview operation.'
-    Assert-CleanedUp
 
     Reset-State
-    $result = & $deploymentScript -ParametersFile $settingsFile -Deploy -Confirm:$false
+    $result = & $deploymentScript @scriptParameters -Deploy -Confirm:$false
     Assert ($result.foundryProjectResourceId.value -eq '/test/project') 'Deployment outputs were not returned.'
     Assert ($global:HackathonDeploymentTestState.Calls[1][2] -eq 'create') 'Explicit deployment did not run.'
-    Assert-CleanedUp
 
     Reset-State
-    & $deploymentScript -ParametersFile $settingsFile -Deploy -WhatIf
+    & $deploymentScript @scriptParameters -Deploy -WhatIf
     Assert ($global:HackathonDeploymentTestState.Calls.Count -eq 1) '-WhatIf reached deployment.'
-    Assert ($global:HackathonDeploymentTestState.Files.Count -eq 0) '-WhatIf wrote an unnecessary parameter file.'
+    Assert ($global:HackathonDeploymentTestState.Files.Count -eq 0) '-WhatIf reached the deployment parameters.'
 
     foreach ($property in @('tenantId', 'id', 'environmentName')) {
         Reset-State
         $global:HackathonDeploymentTestState.Account[$property] = 'wrong'
         $expected = if ($property -eq 'environmentName') { 'public cloud' } else { 'context does not match' }
-        Assert-Fails { & $deploymentScript -ParametersFile $settingsFile -Deploy -Confirm:$false } $expected
+        Assert-Fails { & $deploymentScript @scriptParameters -Deploy -Confirm:$false } $expected
         Assert ($global:HackathonDeploymentTestState.Calls.Count -eq 1) 'Invalid context reached deployment.'
     }
 
     Reset-State
-    $script:settings.deployment.tenantId = '<TENANT_ID>'
-    Save-Settings
-    Assert-Fails { & $deploymentScript -ParametersFile $settingsFile } 'valid, nonempty GUID'
+    $script:environment.AZURE_TENANT_ID = '<TENANT_ID>'
+    Save-Environment
+    Assert-Fails { & $deploymentScript @scriptParameters } 'valid, nonempty GUID'
     Assert ($global:HackathonDeploymentTestState.Calls.Count -eq 0) 'Invalid settings reached Azure.'
 
     Reset-State
-    $script:settings.deployment = $null
+    $script:environment.Remove('AZURE_SUBSCRIPTION_ID')
+    Save-Environment
+    Assert-Fails { & $deploymentScript @scriptParameters } 'AZURE_SUBSCRIPTION_ID'
+
+    Reset-State
+    Assert-Fails {
+        & $deploymentScript -ParametersFile $settingsFile -EnvFile "$envFile.missing"
+    } 'infra\.env.example'
+    Assert ($global:HackathonDeploymentTestState.Calls.Count -eq 0) 'Missing environment file reached Azure.'
+
+    Reset-State
+    $script:environment.AZURE_DEPLOYMENT_NAME = '$(throw "Environment data was executed")'
+    Save-Environment
+    Assert-Fails { & $deploymentScript @scriptParameters } 'Set AZURE_DEPLOYMENT_NAME'
+    Assert ($global:HackathonDeploymentTestState.Calls.Count -eq 0) 'Invalid deployment name reached Azure.'
+
+    Reset-State
+    $envText = @"
+# Deployment settings
+
+AZURE_TENANT_ID = $($script:environment.AZURE_TENANT_ID)
+AZURE_SUBSCRIPTION_ID = $($script:environment.AZURE_SUBSCRIPTION_ID)
+AZURE_DEPLOYMENT_NAME = rayfin-hackathon
+"@
+    [IO.File]::WriteAllText($envFile, $envText)
+    & $deploymentScript @scriptParameters | Out-Null
+    Assert ($global:HackathonDeploymentTestState.Calls[1][2] -eq 'what-if') 'Comments or whitespace broke environment parsing.'
+
+    Reset-State
+    $script:settings | Add-Member -NotePropertyName deployment -NotePropertyValue @{ tenantId = 'legacy' }
     Save-Settings
-    Assert-Fails { & $deploymentScript -ParametersFile $settingsFile } 'deployment.tenantId'
+    Assert-Fails { & $deploymentScript @scriptParameters } 'Remove the deployment section'
 
     Reset-State
     $script:settings.parameters.fabricSku.value = '<FABRIC_F_SKU>'
     Save-Settings
-    Assert-Fails { & $deploymentScript -ParametersFile $settingsFile } 'replace all placeholders'
+    Assert-Fails { & $deploymentScript @scriptParameters } 'replace all placeholders'
 
     foreach ($operation in @('what-if', 'create')) {
         Reset-State
         $global:HackathonDeploymentTestState.FailOperation = $operation
-        $parameters = @{ ParametersFile = $settingsFile }
+        $parameters = @{ ParametersFile = $settingsFile; EnvFile = $envFile }
         if ($operation -eq 'create') { $parameters.Deploy = $true; $parameters.Confirm = $false }
         Assert-Fails { & $deploymentScript @parameters } 'failed'
-        Assert-CleanedUp
+        Assert (Test-Path -LiteralPath $settingsFile) 'The wrapper removed the original parameter file.'
     }
     Write-Output 'Deployment wrapper offline tests passed.'
 }
 finally {
     Remove-Item -LiteralPath $settingsFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $envFile -Force -ErrorAction SilentlyContinue
     Remove-Variable -Name HackathonDeploymentTestState -Scope Global -ErrorAction SilentlyContinue
 }

@@ -3,12 +3,14 @@
 .SYNOPSIS
 Previews hackathon resources, or deploys them after explicit confirmation.
 .DESCRIPTION
-Reads deployment context and resource parameters from one local settings file.
+Reads deployment context from infra\.env and resource parameters from JSON.
 Does not change the selected Azure subscription, assign permissions, or set up the SPA.
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [string] $ParametersFile = (Join-Path (Split-Path $PSScriptRoot -Parent) 'infra\main.parameters.local.json'),
+
+    [string] $EnvFile = (Join-Path (Split-Path $PSScriptRoot -Parent) 'infra\.env'),
 
     [switch] $Deploy
 )
@@ -28,18 +30,27 @@ function Invoke-AzureCli {
     }
 }
 
-$settings = Get-Content -LiteralPath $ParametersFile -Raw | ConvertFrom-Json
-foreach ($property in @('tenantId', 'subscriptionId')) {
+if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) {
+    throw "Create $EnvFile from infra\.env.example and fill in the deployment settings."
+}
+# Parse data only; never execute or expand expressions from the environment file.
+$deployment = Get-Content -LiteralPath $EnvFile -Raw | ConvertFrom-StringData
+foreach ($key in @('AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID')) {
     $id = [guid]::Empty
-    if (-not [guid]::TryParse([string] $settings.deployment.$property, [ref] $id) -or $id -eq [guid]::Empty) {
-        throw "Set deployment.$property to a valid, nonempty GUID in $ParametersFile."
+    if (-not [guid]::TryParse([string] $deployment[$key], [ref] $id) -or $id -eq [guid]::Empty) {
+        throw "Set $key to a valid, nonempty GUID in $EnvFile. Use unquoted KEY=VALUE lines."
     }
 }
-$tenantId = [string] $settings.deployment.tenantId
-$subscriptionId = [string] $settings.deployment.subscriptionId
-$deploymentName = [string] $settings.deployment.deploymentName
+$tenantId = [string] $deployment.AZURE_TENANT_ID
+$subscriptionId = [string] $deployment.AZURE_SUBSCRIPTION_ID
+$deploymentName = [string] $deployment.AZURE_DEPLOYMENT_NAME
 if ($deploymentName -notmatch '^[A-Za-z0-9_.()-]{1,64}$') {
-    throw 'Set deployment.deploymentName to 1-64 letters, numbers, underscores, periods, hyphens or parentheses.'
+    throw 'Set AZURE_DEPLOYMENT_NAME to 1-64 letters, numbers, underscores, periods, hyphens or parentheses.'
+}
+$parametersPath = (Resolve-Path -LiteralPath $ParametersFile).ProviderPath
+$settings = Get-Content -LiteralPath $parametersPath -Raw | ConvertFrom-Json
+if ($settings.deployment) {
+    throw 'Remove the deployment section from the JSON file; use infra\.env for deployment settings.'
 }
 # Windows PowerShell 5.1 escapes angle brackets when serializing JSON.
 $settingsJson = ($settings | ConvertTo-Json -Depth 30) -replace '\\u003c', '<' -replace '\\u003e', '>'
@@ -64,34 +75,20 @@ if ($Deploy -and -not $PSCmdlet.ShouldProcess(
     return
 }
 
-$bodyFile = [IO.Path]::GetTempFileName()
-try {
-    # Azure accepts only resource parameters, not the wrapper's deployment settings.
-    $armParameters = @{
-        '$schema' = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'
-        contentVersion = '1.0.0.0'
-        parameters = $settings.parameters
-    }
-    [IO.File]::WriteAllText($bodyFile, ($armParameters | ConvertTo-Json -Depth 30),
-        [Text.UTF8Encoding]::new($false))
-    $arguments = @(
-        '--name', $deploymentName
-        '--location', [string] $settings.parameters.foundryLocation.value
-        '--subscription', $subscriptionId
-        '--template-file', (Join-Path (Split-Path $PSScriptRoot -Parent) 'infra\main.bicep')
-        '--parameters', "@$bodyFile"
-    )
-    if ($Deploy) {
-        Invoke-AzureCli -Arguments (@('deployment', 'sub', 'create') + $arguments +
-            @('--query', 'properties.outputs'))
-    }
-    else {
-        & az deployment sub what-if @arguments --only-show-errors
-        if ($LASTEXITCODE -ne 0) {
-            throw 'Azure preview failed. Do not deploy until the error is resolved.'
-        }
-    }
+$arguments = @(
+    '--name', $deploymentName
+    '--location', [string] $settings.parameters.foundryLocation.value
+    '--subscription', $subscriptionId
+    '--template-file', (Join-Path (Split-Path $PSScriptRoot -Parent) 'infra\main.bicep')
+    '--parameters', "@$parametersPath"
+)
+if ($Deploy) {
+    Invoke-AzureCli -Arguments (@('deployment', 'sub', 'create') + $arguments +
+        @('--query', 'properties.outputs'))
 }
-finally {
-    Remove-Item -LiteralPath $bodyFile -Force -WhatIf:$false -Confirm:$false
+else {
+    & az deployment sub what-if @arguments --only-show-errors
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Azure preview failed. Do not deploy until the error is resolved.'
+    }
 }

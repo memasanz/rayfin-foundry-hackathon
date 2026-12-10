@@ -1,6 +1,6 @@
 # Deploy the hackathon resources
 
-**You do not need to edit the Bicep files.** Bicep describes what Azure should create; you supply the settings in a JSON file.
+**You do not need to edit the Bicep files.** Put deployment settings in `.env` and resource settings in JSON.
 
 Creates a resource group, Foundry account/project, GPT-6.2 Astra/Sol deployments, and Fabric capacity. **Workspace access, SPA registration and Rayfin app deployment are separate steps.**
 
@@ -12,23 +12,28 @@ Creates a resource group, Foundry account/project, GPT-6.2 Astra/Sol deployments
 
 ## 2. Choose your settings
 
-Create a local settings file only if you do not already have one:
+Create the two local files without overwriting existing settings:
 
 ```powershell
+if (-not (Test-Path .\infra\.env)) {
+    Copy-Item .\infra\.env.example .\infra\.env
+}
 if (-not (Test-Path .\infra\main.parameters.local.json)) {
     Copy-Item .\infra\main.parameters.example.json .\infra\main.parameters.local.json
 }
 ```
 
-Open `infra\main.parameters.local.json`. Replace every placeholder:
+Open `infra\.env` and fill in these **unquoted** `KEY=VALUE` lines:
 
-| Under `deployment` | What to enter |
+| In `infra\.env` | What to enter |
 |---|---|
-| `tenantId` | Your Entra tenant ID |
-| `subscriptionId` | The Azure subscription to deploy into |
-| `deploymentName` | Keep `rayfin-hackathon`, or choose a stable deployment name |
+| `AZURE_TENANT_ID` | Your Entra tenant ID |
+| `AZURE_SUBSCRIPTION_ID` | The Azure subscription to deploy into |
+| `AZURE_DEPLOYMENT_NAME` | Keep `rayfin-hackathon`, or choose a stable deployment name |
 
-These settings are read by the PowerShell wrapper, not Bicep. **Use the wrapper below; do not pass this combined file directly to `az deployment`.**
+The script reads `.env` as data, not executable PowerShell. Blank lines and full-line `#` comments are allowed.
+
+Open `infra\main.parameters.local.json`. Replace every placeholder under `parameters`. **Only Bicep resource settings belong in this JSON file.**
 
 | Under `parameters` | What to enter |
 |---|---|
@@ -46,7 +51,7 @@ For our 60-person pilot, the proposed settings are `westus3`, `F32` and `300` un
 
 The capacity administrator can differ from the deployer. This setting does **not** grant the tenant-wide Fabric Administrator role.
 
-**Keep this local file out of Git; it is already ignored.**
+**Keep both local files out of Git; they are already ignored.** Commit only the examples.
 
 ## 3. Preview without deploying
 
@@ -54,7 +59,7 @@ The capacity administrator can differ from the deployer. This setting does **not
 .\scripts\Deploy-Hackathon.ps1
 ```
 
-The script checks your sign-in against the file, prints the target, and previews changes. If sign-in is needed, follow the `az login --tenant ...` instruction it reports, then rerun. It never switches your default subscription.
+The script reads both files, checks your sign-in, prints the target, and previews changes. If sign-in is needed, follow the `az login --tenant ...` instruction it reports, then rerun. It never switches your default subscription or changes your session's environment variables.
 
 For a fresh environment, expect **six creates**: the resource group, Foundry account, project, two model deployments and Fabric capacity. Review any unexpected updates or deletions. A successful preview does not prove participant access or workload readiness.
 
