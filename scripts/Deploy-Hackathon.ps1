@@ -1,12 +1,12 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Previews hackathon resources, or deploys them after explicit confirmation.
+Previews hackathon resources, or deploys them when -Deploy is supplied.
 .DESCRIPTION
 Reads deployment context from infra\.env and resource parameters from JSON.
 Does not change the selected Azure subscription, assign permissions, or set up the SPA.
 #>
-[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'None')]
 param(
     [string] $ParametersFile = (Join-Path (Split-Path $PSScriptRoot -Parent) 'infra\main.parameters.local.json'),
 

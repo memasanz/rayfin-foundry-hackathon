@@ -44,7 +44,7 @@ The JSON example includes the pilot settings. In `infra\main.parameters.local.js
 | `fabricAdminUpns` | Capacity administrators' tenant sign-in names, inside the existing array |
 | `fabricSku` | `F32` for a pilot; consider `F64` for the event after testing |
 | `modelCapacity` | `300` units **per model**, not raw tokens/minute; confirm quota before deploying |
-| `modelDeploymentSku` | Keep `GlobalStandard` unless another supported option is approved |
+| `modelDeploymentSku` | Keep `GlobalStandard` unless another supported option is needed |
 | `astraModelVersion`, `solModelVersion` | Keep the supplied versions if available in your subscription |
 
 For our 60-person pilot, the proposed settings are `westus3`, `F32` and `300` units per model. **These are starting points, not a concurrency guarantee.** Check [live model availability and quota](../docs/organizer/README.md#2-check-both-models-and-prepare-parameters) for your subscription.
@@ -63,15 +63,15 @@ The script reads both files, checks your sign-in, prints the target, and preview
 
 For a fresh environment, expect **six creates**: the resource group, Foundry account, project, two model deployments and Fabric capacity. Review any unexpected updates or deletions. A successful preview does not prove participant access or workload readiness.
 
-## 4. Deploy only after approval
+## 4. Deploy
 
-**This starts billable resources. Obtain approval for the preview and costs first.**
+**This starts billable resources. Review the preview and costs first.**
 
 ```powershell
 .\scripts\Deploy-Hackathon.ps1 -Deploy
 ```
 
-The script asks for confirmation before creating or updating resources. Without `-Deploy`, it only previews.
+`-Deploy` creates or updates resources without a confirmation prompt. Without `-Deploy`, the script only previews.
 
 Keep the same names and settings for reruns; do not create another environment to recover from a partial failure.
 
@@ -79,4 +79,4 @@ Keep the same names and settings for reruns; do not create another environment t
 
 Continue with [workspace and Foundry access](../docs/organizer/README.md#4-set-up-foundry-and-fabric-access), then [admin-run SPA setup](../docs/organizer/README.md#5-create-the-shared-foundry-spa-registration). Bicep does not assign participant roles.
 
-**Capacity bills while active, even when nobody uses it.** Plan approved pause/resume times in Azure; these templates do not schedule them. Pausing interrupts Fabric workloads and can settle outstanding usage charges. Storage and model inference are billed separately.
+**Capacity bills while active, even when nobody uses it.** Plan pause/resume times in Azure; these templates do not schedule them. Pausing interrupts Fabric workloads and can settle outstanding usage charges. Storage and model inference are billed separately.

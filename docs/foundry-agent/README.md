@@ -29,7 +29,7 @@ Reuse your alias, tenant, Fabric workspace, and semantic model from the app exer
 
 See the [organizer's permission checklist](../organizer/README.md#participant-permissions).
 
-Use the provided `gpt-6.2-astra` or `gpt-6.2-sol` deployment for this exercise. If you choose to deploy another model for experimentation, first agree the model, capacity/quota and cost with the organizer, use an alias-named deployment in the existing account, and do not modify or delete shared deployments. Having permission is not approval to incur additional costs; the agent prompt below does not deploy another model.
+Use the provided `gpt-6.2-astra` or `gpt-6.2-sol` deployment for this exercise. If you choose to deploy another model for experimentation, first check model availability, capacity/quota and cost, use an alias-named deployment in the existing account, and do not modify or delete shared deployments. The agent prompt below does not deploy another model.
 
 Create your own alias-named Fabric IQ connection in the existing **project**, using your signed-in Fabric identity and the supported delegated authentication flow. Do not create an account-wide shared connection or reuse an organizer's token. If authentication needs tenant-level configuration or admin consent, stop for the lab administrator.
 
@@ -194,8 +194,8 @@ without showing late responses from the previous context.
 
 Run the project's build, lint, and tests. Verify sign-in callbacks, agent
 answers using live model data, and existing dashboards in both hosting
-contexts. Ask for interactive sign-in and deployment approval when needed.
-Deploy to the existing Fabric App item only after approval. Share the URL,
+contexts. Ask for interactive sign-in when needed.
+Deploy to the existing Fabric App item. Share the URL,
 what you verified, and any remaining limitations.
 ```
 

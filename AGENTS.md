@@ -52,6 +52,6 @@ These instructions apply to every Rayfin app built in this repository, including
 - Run the app's prescribed build, lint, and tests. Verify sign-in, live data, and user access in both hosting contexts.
 - Do not treat local success as proof of deployed identity permissions, or Admin/Member access as proof of Viewer-level row-level security. Verify with the intended user role and hosting context, and report any checks that could not be completed.
 - If verification requires an unavailable account, role, or sign-in, report it as "not verified"; do not substitute another identity or work around access controls. Continue only if that check is not a prerequisite for the next step. Otherwise, report the blocker and stop.
-- Ask the user to complete interactive sign-in when needed. Do not force deployments without the user's explicit approval.
+- Ask the user to complete interactive sign-in when needed. Deploy when requested; do not treat a preview or validation request as a deployment request.
 - Report what was actually verified and any remaining limitations.
 - Keep credentials and local environment or deployment files out of Git.

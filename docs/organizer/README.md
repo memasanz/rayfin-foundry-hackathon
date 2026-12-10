@@ -6,7 +6,7 @@ Run this before participants start [Setup Tooling](../setup/README.md). These fi
 |---|---|
 | `infra/main.bicep` | Subscription deployment: dedicated resource group and the resources below |
 | `infra/resources.bicep` | Foundry account/project, GPT-6.2 Astra/Sol deployments, and Fabric capacity; no Azure RBAC assignments |
-| `scripts/Deploy-Hackathon.ps1` | Read deployment settings from `infra/.env` and Bicep parameters from JSON; preview by default or deploy with explicit confirmation |
+| `scripts/Deploy-Hackathon.ps1` | Read deployment settings from `infra/.env` and Bicep parameters from JSON; preview by default or deploy with `-Deploy`, without a confirmation prompt |
 | `scripts/Set-HackathonAccess.ps1` | Separate access-setup command: assign Foundry roles and create/verify the Fabric workspace with builder-group Member access |
 | `scripts/Set-HackathonWorkspace.ps1` | Fabric-only helper called by the access script; no need to run it separately |
 | `scripts/Set-HackathonSpaRegistration.ps1` | Create a single-tenant SPA and enterprise application, or update one by client ID; optional targeted admin consent |
@@ -67,7 +67,7 @@ References: [built-in role definitions](https://learn.microsoft.com/azure/role-b
 | Project management | Project Manager can manage project resources and assign/remove Foundry User within that project, subject to its built-in restriction; not unrestricted IAM administration |
 | Resource isolation | Use a dedicated hackathon account/project; aliases do not isolate participants or prevent changes to shared resources |
 | Deployment scope | These roles cover the requested Azure OpenAI deployments, not every partner-model or managed-compute deployment type |
-| Cost and quota | Organizer approves model/capacity limits and checks quota; deployment permission is not spending approval |
+| Cost and quota | Organizer sets model/capacity limits, checks quota and tracks spending |
 | Subscription quota visibility | Not assigned by the access script; separately approve Cognitive Services Usages Reader at subscription scope only if participants need quota browsing |
 | Participant administration | No subscription/resource-group Owner or Contributor, capacity administrator, Entra administrator, or SPA ownership required |
 | Fabric licensing | Required Fabric entitlement plus Power BI Pro or PPU for semantic-model authoring/collaboration; group RBAC does not assign licenses |
@@ -114,7 +114,7 @@ az cognitiveservices usage list --location $settings.parameters.foundryLocation.
     --subscription $deployment.AZURE_SUBSCRIPTION_ID --output table
 ```
 
-Confirm both exact model names, versions, deployment SKUs and available quota in the target subscription. The template defaults to `GlobalStandard`; choose `DataZoneStandard` or `Standard` only if both models support it in the chosen region. Check data-residency requirements before choosing global deployment. Model capacity is in **model-specific deployment units**, not raw tokens per minute. If access/quota is unavailable, request it or choose another approved region; do not silently substitute models.
+Confirm both exact model names, versions, deployment SKUs and available quota in the target subscription. The template defaults to `GlobalStandard`; choose `DataZoneStandard` or `Standard` only if both models support it in the chosen region. Check data-residency requirements before choosing global deployment. Model capacity is in **model-specific deployment units**, not raw tokens per minute. If access/quota is unavailable, request it or choose another supported region consistent with your data-residency requirements; do not silently substitute models.
 
 The example uses `westus3`, `F32` and `300` capacity units per model as pilot starting points, not a validated concurrency guarantee. The two deployments share the configured capacity value; Azure still applies each model's own quota/unit conversion.
 
@@ -124,21 +124,21 @@ Participant group IDs are **not Bicep parameters**. Supply the builder group and
 
 `infra/.env` and parameter/deployment-output files named `infra/*.local.json` are ignored by Git. Commit only the examples, not tenant-specific configuration, outputs or credentials.
 
-## 3. Preview, approve and deploy Azure resources
+## 3. Preview and deploy Azure resources
 
-Preview before obtaining deployment approval. The Azure CLI compiles Bicep as part of the preview:
+Preview the changes before deploying. The Azure CLI compiles Bicep as part of the preview:
 
 ```powershell
 .\scripts\Deploy-Hackathon.ps1
 ```
 
-Stop on errors. Review the resource group, names, model versions/quotas, public network access, capacity administrators and Fabric SKU. **Obtain explicit approval before running the deployment below.** The Fabric capacity starts incurring charges when created, and model inference is billed separately. Do not run deployment commands merely to validate these files. Foundry RBAC and workspace Member access are configured separately in step 4.
+Stop on errors. Review the resource group, names, model versions/quotas, public network access, capacity administrators and Fabric SKU. The Fabric capacity starts incurring charges when created, and model inference is billed separately. Do not run deployment commands merely to validate these files. Foundry RBAC and workspace Member access are configured separately in step 4.
 
 ```powershell
 .\scripts\Deploy-Hackathon.ps1 -Deploy
 ```
 
-The wrapper verifies the target subscription's tenant, explicitly scopes Azure calls, and asks for confirmation before deploying. It does not change the default subscription or run access/SPA setup.
+The wrapper verifies the target subscription's tenant and explicitly scopes Azure calls. `-Deploy` runs without a confirmation prompt. It does not change the default subscription or run access/SPA setup.
 
 Reuse the same deployment name, parameters and resource group for reruns. Stable resource names prevent duplicate resources. If a deployment partially fails, inspect it and rerun with the original inputs rather than creating another environment.
 
@@ -249,7 +249,7 @@ Match the app's MSAL `redirectUri` exactly to that hosting root. Do **not** regi
 
 Give participants the tenant ID, Fabric workspace name/ID, `foundryProjectEndpoint`, deployment names (`gpt-6.2-astra` and `gpt-6.2-sol`), and SPA client ID through your approved event channel.
 
-Use an actual participant account to confirm workspace access, agent creation, and inference on **both** shared deployments. With explicit capacity/cost approval, create an alias-named test OpenAI deployment in the existing account; verify it without modifying the shared deployments. Confirm the same participant can create an alias-named **project-scoped Fabric IQ connection**, complete its delegated authentication and query the live semantic model as themselves. Creating the connection alone does not prove Fabric access or identity propagation. Obtain approval before removing any test resources.
+Use an actual participant account to confirm workspace access, agent creation, and inference on **both** shared deployments. Check capacity/quota and cost, then create an alias-named test OpenAI deployment in the existing account; verify it without modifying the shared deployments. Confirm the same participant can create an alias-named **project-scoped Fabric IQ connection**, complete its delegated authentication and query the live semantic model as themselves. Creating the connection alone does not prove Fabric access or identity propagation. Obtain approval before removing any test resources.
 
 Have the lab administrator complete the SPA setup/callbacks and any required tenant consent. Then use the participant account to verify Foundry popup sign-in, callback completion and live answers in **both** standalone hosting and Fabric embedding. Do not replace unavailable participant access with the organizer's identity.
 

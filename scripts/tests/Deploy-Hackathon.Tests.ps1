@@ -105,7 +105,7 @@ try {
     Assert ($global:HackathonDeploymentTestState.Calls[1][2] -eq 'what-if') '-WhatIf changed the preview operation.'
 
     Reset-State
-    $result = & $deploymentScript @scriptParameters -Deploy -Confirm:$false
+    $result = & $deploymentScript @scriptParameters -Deploy
     Assert ($result.foundryProjectResourceId.value -eq '/test/project') 'Deployment outputs were not returned.'
     Assert ($global:HackathonDeploymentTestState.Calls[1][2] -eq 'create') 'Explicit deployment did not run.'
 
@@ -118,7 +118,7 @@ try {
         Reset-State
         $global:HackathonDeploymentTestState.Account[$property] = 'wrong'
         $expected = if ($property -eq 'environmentName') { 'public cloud' } else { 'context does not match' }
-        Assert-Fails { & $deploymentScript @scriptParameters -Deploy -Confirm:$false } $expected
+        Assert-Fails { & $deploymentScript @scriptParameters -Deploy } $expected
         Assert ($global:HackathonDeploymentTestState.Calls.Count -eq 1) 'Invalid context reached deployment.'
     }
 
@@ -171,7 +171,7 @@ AZURE_DEPLOYMENT_NAME = rayfin-hackathon
         Reset-State
         $global:HackathonDeploymentTestState.FailOperation = $operation
         $parameters = @{ ParametersFile = $settingsFile; EnvFile = $envFile }
-        if ($operation -eq 'create') { $parameters.Deploy = $true; $parameters.Confirm = $false }
+        if ($operation -eq 'create') { $parameters.Deploy = $true }
         Assert-Fails { & $deploymentScript @parameters } 'failed'
         Assert (Test-Path -LiteralPath $settingsFile) 'The wrapper removed the original parameter file.'
     }
