@@ -107,20 +107,7 @@ You need group membership-management permission; this does not create user accou
 | Builder group | Foundry Project Manager on the existing project |
 | Project managed identity | Foundry User on the account |
 
-Optionally add `ConsumerGroupObjectId = '<CONSUMER_SECURITY_GROUP_OBJECT_ID>'` to the hashtable before previewing. Use a distinct group; it receives only Foundry Agent Consumer on the project, not Fabric access.
-
-Save the returned **WorkspaceId**. For reruns or recovery, use it instead of creating another workspace:
-
-```powershell
-$accessParameters.WorkspaceId = '<SAVED_WORKSPACE_ID>'
-$access = .\scripts\Set-HackathonAccess.ps1 @accessParameters
-```
-
-If setup fails, successful changes remain. The saved group ID prevents duplicate groups; save any reported workspace ID and rerun by ID. Existing compatible access is preserved; incompatible roles stop for review.
-
-To use an existing non-mail-enabled, non-role-assignable security group, put its verified object ID in `BUILDER_SECURITY_GROUP_OBJECT_ID`. Name collisions stop for review instead of adopting a group by name. Explicit `-DisplayName` and `-BuilderGroupObjectId` parameters still override the file; `-EnvFile` selects another settings file.
-
-**Do not run both workspace scripts.** `Set-HackathonAccess.ps1` calls `Set-HackathonWorkspace.ps1` automatically. Run the latter directly only for Fabric-only setup; it creates the workspace and membership but does not assign Foundry roles.
+Save the returned **WorkspaceId** for recovery. Run only `Set-HackathonAccess.ps1`; it calls the workspace helper automatically.
 
 ## 3. Create the shared SPA sign-in registration
 
