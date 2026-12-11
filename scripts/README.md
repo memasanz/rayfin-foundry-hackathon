@@ -137,7 +137,9 @@ $spa
 
 The script saves `EVENT_SPA_CLIENT_ID` in `.env` and reuses it on reruns, including after a consent failure. It creates a single-tenant SPA using authorization code with PKCE and Foundry's delegated `user_impersonation` permission. No secret is needed. Callbacks are added after app deployment.
 
-Enable enterprise-app sign-in and assign users/groups if the tenant requires it. If the script reports a missing Foundry API enterprise application, the tenant administrator must enable that API before rerunning. Consent does not grant Foundry or Fabric data access.
+**Admin consent is automated.** `GrantAdminConsent = $true` above grants tenant-wide Foundry consent; a successful run returns `AdminConsentVerified = True`. No separate portal consent step is needed.
+
+Enterprise-app sign-in/user assignment and provisioning a missing Foundry API enterprise application are separate administrator actions when required. Consent does not grant Foundry or Fabric data access.
 
 ## 4. Build and deploy participant apps
 
