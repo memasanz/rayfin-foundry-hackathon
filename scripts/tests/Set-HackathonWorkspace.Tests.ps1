@@ -47,6 +47,12 @@ function Reset-State {
         AzureCreateAttempts = 0
         FailAzureCreateAt = 0
         HideAzureReadback = $false
+        Group = @{ id = $groupId; displayName = 'Event builders'; securityEnabled = $true; mailEnabled = $false; isAssignableToRole = $false }
+        GroupExists = $false
+        SameNameGroups = @()
+        GroupCalls = @()
+        GroupCreateAttempts = 0
+        FailGroupCreate = $false
         Capacity = @{ id = $capacityId; state = 'Active'; azureResourceId = $capacityResourceId }
     }
     $global:HackathonWorkspaceTestState = $script:state
@@ -59,6 +65,31 @@ function az {
     $arguments = @($args)
     if ($arguments[0] -eq 'account') {
         return (@{ tenantId = $state.TenantId; id = $state.SubscriptionId; environmentName = 'AzureCloud' } | ConvertTo-Json)
+    }
+    if ($arguments[0] -eq 'ad') {
+        Assert ($arguments[1] -eq 'group') 'Unexpected Entra operation.'
+        $state.GroupCalls += ,$arguments
+        switch ($arguments[2]) {
+            'list' {
+                Assert ($arguments[[Array]::IndexOf($arguments, '--filter') + 1] -eq "displayName eq 'Event builders'") 'Group lookup was not exact.'
+                return (ConvertTo-Json -InputObject @($state.SameNameGroups) -Depth 10)
+            }
+            'create' {
+                $state.GroupCreateAttempts++
+                if ($state.FailGroupCreate) { $global:LASTEXITCODE = 1; return }
+                Assert ($arguments[[Array]::IndexOf($arguments, '--force') + 1] -eq 'true') 'Group creation could update another group by name.'
+                Assert ($arguments[[Array]::IndexOf($arguments, '--display-name') + 1] -eq 'Event builders') 'The configured group name was ignored.'
+                Assert ($arguments[[Array]::IndexOf($arguments, '--mail-nickname') + 1] -eq 'Eventbuilders') 'Invalid mail nickname.'
+                $state.GroupExists = $true
+                return ($state.Group | ConvertTo-Json)
+            }
+            'show' {
+                Assert ($arguments[[Array]::IndexOf($arguments, '--group') + 1] -eq $state.Group.id) 'Group lookup did not use its saved object ID.'
+                if (-not $state.GroupExists) { $global:LASTEXITCODE = 1; return }
+                return ($state.Group | ConvertTo-Json)
+            }
+            default { throw 'Group setup attempted an unexpected or destructive operation.' }
+        }
     }
     if ($arguments[0] -in @('role', 'resource')) {
         Assert ($arguments[[Array]::IndexOf($arguments, '--subscription') + 1] -eq $state.SubscriptionId) 'The Azure subscription was not explicit.'
@@ -235,3 +266,118 @@ Reset-State
 $script:state.HideAzureReadback = $true
 Assert-Fails { & $accessScript @accessParameters -DisplayName 'Event' } 'read-back validation failed'
 Write-Host 'PASS: Combined Foundry/Fabric access, scoped builder/runtime/consumer roles, safe previews and reruns, fail-closed validation and partial-failure recovery.'
+
+$envFile = Join-Path ([IO.Path]::GetTempPath()) ("hackathon access " + [guid]::NewGuid().ToString('N') + '.env')
+$envParameters = @{
+    TenantId = $tenantId; CapacityResourceId = $capacityResourceId
+    FoundryProjectResourceId = $foundryProjectResourceId; EnvFile = $envFile
+}
+$envText = @"
+# Preserve settings and comments.
+AZURE_TENANT_ID=$tenantId
+AZURE_SUBSCRIPTION_ID=55555555-5555-5555-5555-555555555555
+AZURE_DEPLOYMENT_NAME=event
+FABRIC_WORKSPACE_NAME=Workspace from env
+BUILDER_SECURITY_GROUP_NAME=Event builders
+  BUILDER_SECURITY_GROUP_OBJECT_ID=
+"@
+function Write-TestEnvironment {
+    param([string] $Text = $envText)
+    [IO.File]::WriteAllText($envFile, $Text, [Text.UTF8Encoding]::new($false))
+}
+try {
+    Reset-State
+    Write-TestEnvironment
+    & $accessScript @envParameters -WhatIf
+    Assert ($script:state.GroupCreateAttempts -eq 0 -and $script:state.AzureCreateAttempts -eq 0 -and
+        $null -eq $script:state.Workspace) 'A preview created a group, workspace or role.'
+    Assert ((Get-Content -LiteralPath $envFile -Raw) -eq $envText) 'A preview wrote to the environment file.'
+    $result = & $accessScript @envParameters
+    Assert ($script:state.GroupCreateAttempts -eq 1 -and $result.BuilderGroupObjectId -eq $groupId -and
+        $result.WorkspaceDisplayName -eq 'Workspace from env') 'Environment-based names or group creation failed.'
+    $savedText = Get-Content -LiteralPath $envFile -Raw
+    $savedSettings = $savedText | ConvertFrom-StringData
+    Assert ($savedSettings.BUILDER_SECURITY_GROUP_OBJECT_ID -eq $groupId -and
+        $savedSettings.AZURE_DEPLOYMENT_NAME -eq 'event' -and $savedText.Contains('# Preserve settings and comments.')) 'Group ID was not saved without disturbing other settings.'
+    & $accessScript @envParameters -WorkspaceId $workspaceId -WhatIf
+    Assert ((Get-Content -LiteralPath $envFile -Raw) -eq $savedText -and
+        $script:state.GroupCreateAttempts -eq 1) 'Saved-ID preview changed settings or created a group.'
+    $result = & $accessScript @envParameters -WorkspaceId $workspaceId
+    Assert ($script:state.GroupCreateAttempts -eq 1 -and $script:state.AzureCreateAttempts -eq 4) 'A saved-ID rerun duplicated the group or roles.'
+
+    Reset-State
+    Write-TestEnvironment ($envText -replace '(?m)^[ \t]*BUILDER_SECURITY_GROUP_OBJECT_ID=.*$', '')
+    $script:state.FailAzureCreateAt = 2
+    Assert-Fails { & $accessScript @envParameters } 'Azure CLI failed'
+    Assert (((Get-Content -LiteralPath $envFile -Raw | ConvertFrom-StringData).BUILDER_SECURITY_GROUP_OBJECT_ID) -eq $groupId) 'A partial failure lost the created group ID.'
+    $result = & $accessScript @envParameters -WorkspaceId $workspaceId
+    Assert ($script:state.GroupCreateAttempts -eq 1 -and $result.AzureRoleAssignmentsVerified -eq 4) 'Recovery recreated the group or failed to finish access.'
+
+    foreach ($count in @(1, 2)) {
+        Reset-State
+        Write-TestEnvironment
+        $script:state.SameNameGroups = @($script:state.Group) * $count
+        Assert-Fails { & $accessScript @envParameters } 'already uses BUILDER_SECURITY_GROUP_NAME'
+        Assert ($script:state.GroupCreateAttempts -eq 0 -and $script:state.AzureCreateAttempts -eq 0 -and
+            $null -eq $script:state.Workspace) 'A name collision changed group/workspace access.'
+    }
+
+    Reset-State
+    Write-TestEnvironment
+    $script:state.FailGroupCreate = $true
+    Assert-Fails { & $accessScript @envParameters } 'Azure CLI failed'
+    Assert ((Get-Content -LiteralPath $envFile -Raw) -eq $envText -and
+        $script:state.AzureCreateAttempts -eq 0 -and $null -eq $script:state.Workspace) 'Failed group creation changed settings or access.'
+
+    Reset-State
+    Write-TestEnvironment
+    $fileLock = [IO.File]::Open($envFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        Assert-Fails { & $accessScript @envParameters } "BUILDER_SECURITY_GROUP_OBJECT_ID=$groupId"
+    }
+    finally {
+        $fileLock.Dispose()
+    }
+    Assert ($script:state.GroupCreateAttempts -eq 1 -and $script:state.AzureCreateAttempts -eq 0 -and
+        $null -eq $script:state.Workspace) 'Failure to save the real group ID continued granting access.'
+    Write-TestEnvironment ($envText -replace 'BUILDER_SECURITY_GROUP_OBJECT_ID=', "BUILDER_SECURITY_GROUP_OBJECT_ID=$groupId")
+    $result = & $accessScript @envParameters
+    Assert ($script:state.GroupCreateAttempts -eq 1 -and $result.AzureRoleAssignmentsVerified -eq 4) 'Manual ID recovery created another group.'
+
+    foreach ($property in @('securityEnabled', 'mailEnabled', 'isAssignableToRole')) {
+        Reset-State
+        Write-TestEnvironment ($envText -replace 'BUILDER_SECURITY_GROUP_OBJECT_ID=', "BUILDER_SECURITY_GROUP_OBJECT_ID=$groupId")
+        $script:state.GroupExists = $true
+        $script:state.Group[$property] = -not $script:state.Group[$property]
+        Assert-Fails { & $accessScript @envParameters } 'non-mail-enabled Entra security group'
+        Assert ($script:state.GroupCreateAttempts -eq 0 -and $script:state.AzureCreateAttempts -eq 0 -and
+            $null -eq $script:state.Workspace) 'An incompatible saved group received access.'
+    }
+
+    Reset-State
+    Write-TestEnvironment ($envText -replace 'BUILDER_SECURITY_GROUP_OBJECT_ID=', 'BUILDER_SECURITY_GROUP_OBJECT_ID=not-a-guid')
+    Assert-Fails { & $accessScript @envParameters } 'valid, nonempty GUID'
+    Write-TestEnvironment ($envText -replace 'Workspace from env', '<WORKSPACE_NAME>')
+    Assert-Fails { & $accessScript @envParameters } 'Set FABRIC_WORKSPACE_NAME'
+    Write-TestEnvironment ($envText -replace 'Event builders', '<GROUP_NAME>')
+    Assert-Fails { & $accessScript @envParameters } 'Set BUILDER_SECURITY_GROUP_NAME'
+    Write-TestEnvironment ($envText -replace $tenantId, '77777777-7777-7777-7777-777777777777')
+    Assert-Fails { & $accessScript @envParameters } 'environment file tenant must match'
+    Assert ($script:state.GroupCalls.Count -eq 0 -and $script:state.AzureCalls.Count -eq 0) 'Invalid environment settings reached service APIs.'
+
+    Reset-State
+    Write-TestEnvironment
+    $script:state.TenantId = '77777777-7777-7777-7777-777777777777'
+    Assert-Fails { & $accessScript @envParameters } 'Select the requested tenant/subscription'
+    Assert ($script:state.GroupCalls.Count -eq 0) 'Wrong-tenant setup reached Entra group APIs.'
+
+    Reset-State
+    Write-TestEnvironment
+    $script:state.ProjectIdentityId = $null
+    Assert-Fails { & $accessScript @envParameters } 'managed identity could not be verified'
+    Assert ($script:state.GroupCalls.Count -eq 0) 'Invalid infrastructure created a security group.'
+    Write-Host 'PASS: Environment workspace/group names, group creation and saved-ID reuse, read-only previews, collision/type validation, and partial-failure recovery.'
+}
+finally {
+    Remove-Item -LiteralPath $envFile -Force
+}

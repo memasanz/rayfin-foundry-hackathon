@@ -1,6 +1,6 @@
 # Deploy the hackathon resources
 
-**You do not need to edit the Bicep files.** Put deployment settings in `.env` and resource settings in JSON.
+**You do not need to edit the Bicep files.** Put deployment/access settings in `.env` and resource settings in JSON.
 
 Bicep creates a resource group, Foundry account/project, GPT-6.2 Astra/Sol deployments, and Fabric capacity (compute). **It does not create the Fabric workspace.** Use the PowerShell scripts below for that.
 
@@ -32,8 +32,11 @@ Open `infra\.env` and fill in these **unquoted** `KEY=VALUE` lines:
 | `AZURE_TENANT_ID` | Your Entra tenant ID |
 | `AZURE_SUBSCRIPTION_ID` | The Azure subscription to deploy into |
 | `AZURE_DEPLOYMENT_NAME` | Keep `rayfin-hackathon`, or choose a stable deployment name |
+| `FABRIC_WORKSPACE_NAME` | Name for the workspace created during access setup; example: `rayfin-hackathon` |
+| `BUILDER_SECURITY_GROUP_NAME` | Name for the new participant security group; example: `rayfin-hackathon-builders` |
+| `BUILDER_SECURITY_GROUP_OBJECT_ID` | Leave blank to create the group; access setup saves its ID here for reruns. Set a verified existing security-group ID to reuse it |
 
-The script reads `.env` as data, not executable PowerShell. Blank lines and full-line `#` comments are allowed.
+The scripts read `.env` as data, not executable PowerShell. Blank lines and full-line `#` comments are allowed. If you already have `.env`, add any missing workspace/group lines from the example without replacing existing settings.
 
 The JSON example includes the pilot settings. In `infra\main.parameters.local.json`, replace `<ORGANIZER_UPN>` with your capacity administrator's tenant sign-in name, then review the other values below. **Only Bicep resource settings belong in this JSON file.**
 
@@ -83,10 +86,10 @@ Keep the same names and settings for reruns; do not create another environment t
 
 | Script | Purpose |
 |---|---|
-| `Set-HackathonAccess.ps1` | Normal setup: create the workspace, grant builder-group Member access and assign Foundry roles |
+| `Set-HackathonAccess.ps1` | Normal setup: create/save the builder group, create the workspace, grant Member access and assign Foundry roles |
 | `Set-HackathonWorkspace.ps1` | Fabric-only helper, called automatically by the access script; do not run both |
 
-You need a workspace name, the builder security-group object ID, and the required Fabric/Azure permissions. Follow the [workspace setup commands](../docs/organizer/README.md#4-set-up-foundry-and-fabric-access); they read the deployed resource IDs for you. Save the returned workspace ID for reruns.
+Workspace/group names come from `.env`; you do not need to look up a group ID for a new environment. The organizer needs Entra group-creation permissions as well as Fabric/Azure access-management permissions. Use the [workspace setup commands](../scripts/README.md#2-create-the-fabric-workspace-and-grant-access) to read deployed resource IDs and run access setup. Add participants to the new group and save the returned workspace ID for reruns.
 
 ### Why not Bicep?
 

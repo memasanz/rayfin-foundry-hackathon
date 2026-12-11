@@ -152,10 +152,14 @@ try {
 AZURE_TENANT_ID = $($script:environment.AZURE_TENANT_ID)
 AZURE_SUBSCRIPTION_ID = $($script:environment.AZURE_SUBSCRIPTION_ID)
 AZURE_DEPLOYMENT_NAME = rayfin-hackathon
+FABRIC_WORKSPACE_NAME = Workspace configured separately
+BUILDER_SECURITY_GROUP_NAME = Event builders
+BUILDER_SECURITY_GROUP_OBJECT_ID =
 "@
     [IO.File]::WriteAllText($envFile, $envText)
     & $deploymentScript @scriptParameters | Out-Null
-    Assert ($global:HackathonDeploymentTestState.Calls[1][2] -eq 'what-if') 'Comments or whitespace broke environment parsing.'
+    Assert ($global:HackathonDeploymentTestState.Calls[1][2] -eq 'what-if' -and
+        $global:HackathonDeploymentTestState.Calls.Count -eq 2) 'Comments, whitespace or separate access settings changed deployment-only behavior.'
 
     Reset-State
     $script:settings | Add-Member -NotePropertyName deployment -NotePropertyValue @{ tenantId = 'legacy' }

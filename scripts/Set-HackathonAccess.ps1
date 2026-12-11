@@ -5,7 +5,9 @@ Sets up Foundry roles and Fabric workspace membership after resource deployment.
 .DESCRIPTION
 Wraps Set-HackathonWorkspace.ps1 and Azure CLI role assignments. Creates a workspace
 or uses an explicit workspace ID, preserves existing access, and verifies changes.
-Does not deploy Azure resources, manage Entra groups, or configure the SPA.
+Reads the workspace and builder-group settings from infra\.env when not supplied.
+Creates the builder security group if needed and saves its ID in that file.
+Does not deploy Azure resources, add group members, or configure the SPA.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Create', SupportsShouldProcess)]
 param(
@@ -21,7 +23,7 @@ param(
     [ValidatePattern('^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\.Fabric/capacities/[^/]+$')]
     [string] $CapacityResourceId,
 
-    [Parameter(Mandatory, ParameterSetName = 'Create')]
+    [Parameter(ParameterSetName = 'Create')]
     [ValidateLength(1, 256)]
     [string] $DisplayName,
 
@@ -29,20 +31,56 @@ param(
     [ValidateScript({ $_ -ne [guid]::Empty })]
     [guid] $WorkspaceId,
 
-    [Parameter(Mandatory)]
     [ValidateScript({ $_ -ne [guid]::Empty })]
-    [guid] $BuilderGroupObjectId,
+    [guid] $BuilderGroupObjectId = [guid]::Empty,
 
-    [guid] $ConsumerGroupObjectId = [guid]::Empty
+    [guid] $ConsumerGroupObjectId = [guid]::Empty,
+
+    [string] $EnvFile = (Join-Path (Split-Path $PSScriptRoot -Parent) 'infra\.env')
 )
 
 $ErrorActionPreference = 'Stop'
+$useGroupSettings = -not $PSBoundParameters.ContainsKey('BuilderGroupObjectId')
+if ($useGroupSettings -or ($PSCmdlet.ParameterSetName -eq 'Create' -and -not $DisplayName)) {
+    if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) {
+        throw "Create $EnvFile from infra\.env.example and fill in the setup settings."
+    }
+    $envText = Get-Content -LiteralPath $EnvFile -Raw
+    $settings = $envText | ConvertFrom-StringData
+    if ($settings.AZURE_TENANT_ID -ne $TenantId.ToString()) {
+        throw 'The environment file tenant must match TenantId before reading workspace/group settings.'
+    }
+    if ($PSCmdlet.ParameterSetName -eq 'Create' -and -not $DisplayName) {
+        $DisplayName = [string] $settings.FABRIC_WORKSPACE_NAME
+    }
+    if ($useGroupSettings) {
+        $savedGroupId = [string] $settings.BUILDER_SECURITY_GROUP_OBJECT_ID
+        if (-not [string]::IsNullOrWhiteSpace($savedGroupId)) {
+            $parsedGroupId = [guid]::Empty
+            if (-not [guid]::TryParse($savedGroupId, [ref] $parsedGroupId) -or
+                $parsedGroupId -eq [guid]::Empty) {
+                throw 'Set BUILDER_SECURITY_GROUP_OBJECT_ID to a valid, nonempty GUID, or leave it blank to create a group.'
+            }
+            $BuilderGroupObjectId = $parsedGroupId
+        }
+        else {
+            $builderGroupName = [string] $settings.BUILDER_SECURITY_GROUP_NAME
+            if ($builderGroupName -notmatch '^[A-Za-z0-9][A-Za-z0-9_. -]{0,63}$') {
+                throw 'Set BUILDER_SECURITY_GROUP_NAME to 1-64 letters, numbers, spaces, periods, underscores or hyphens; start with a letter/number.'
+            }
+        }
+    }
+}
+if ($PSCmdlet.ParameterSetName -eq 'Create' -and
+    ([string]::IsNullOrWhiteSpace($DisplayName) -or $DisplayName.Length -gt 256 -or $DisplayName -match '[<>\r\n]')) {
+    throw 'Set FABRIC_WORKSPACE_NAME in the environment file, or supply a valid DisplayName (1-256 characters, no placeholders).'
+}
 
 function Invoke-AzureCli {
     param([string[]] $Arguments)
     $output = & az @Arguments --only-show-errors --output json
     if ($LASTEXITCODE -ne 0) {
-        throw "Azure CLI failed (exit $LASTEXITCODE). Check the service error/request ID above and your tenant, subscription and access-management permissions. Existing successful changes were not rolled back; rerun with the saved WorkspaceId."
+        throw "Azure CLI failed (exit $LASTEXITCODE). Check the service error/request ID above and your tenant, subscription, group-management and access-management permissions. Existing successful changes were not rolled back; retain the builder group ID and rerun with the saved WorkspaceId when available."
     }
     if ($output) {
         $parsed = ($output -join "`n") | ConvertFrom-Json
@@ -73,7 +111,7 @@ $accountResourceId = $FoundryProjectResourceId.Substring(0, $FoundryProjectResou
 if ($CapacityResourceId.Split('/')[2] -ne $subscriptionId) {
     throw 'The Foundry project and Fabric capacity must be in the same deployment subscription.'
 }
-if ($ConsumerGroupObjectId -eq $BuilderGroupObjectId) {
+if ($ConsumerGroupObjectId -ne [guid]::Empty -and $ConsumerGroupObjectId -eq $BuilderGroupObjectId) {
     throw 'Use a separate consumer group; the builder group already has authoring permissions.'
 }
 $account = Invoke-AzureCli -Arguments @('account', 'show')
@@ -93,6 +131,58 @@ if ($foundryAccount.id -ne $accountResourceId -or $foundryAccount.kind -ne 'AISe
     -not [guid]::TryParse($project.identity.principalId, [ref] $projectIdentity) -or
     $projectIdentity -eq [guid]::Empty) {
     throw 'The deployed Foundry account/project or project managed identity could not be verified.'
+}
+
+if ($useGroupSettings) {
+    if ($BuilderGroupObjectId -eq [guid]::Empty) {
+        $sameNameGroups = @(Invoke-AzureCli -Arguments @('ad', 'group', 'list',
+            '--filter', "displayName eq '$builderGroupName'"))
+        if ($sameNameGroups.Count) {
+            throw 'A group already uses BUILDER_SECURITY_GROUP_NAME. Verify the intended security group and set its BUILDER_SECURITY_GROUP_OBJECT_ID in the environment file; no group was changed.'
+        }
+        if (-not $PSCmdlet.ShouldProcess($builderGroupName, "Create builder security group and save its object ID in $EnvFile")) {
+            if ($WhatIfPreference) {
+                Write-Host "Planned workspace: $DisplayName$WorkspaceId; builder group: $builderGroupName."
+                Write-Host 'After group creation: grant workspace Member, account Foundry User/OpenAI Contributor, project Foundry Project Manager, and runtime Foundry User.'
+                if ($ConsumerGroupObjectId -ne [guid]::Empty) {
+                    Write-Host "Optional consumer group: $ConsumerGroupObjectId; project Foundry Agent Consumer only."
+                }
+                Write-Host 'Full workspace/access checks require the real builder group ID; no group, file, workspace or role changes were made.'
+            }
+            return
+        }
+        $group = Invoke-AzureCli -Arguments @('ad', 'group', 'create',
+            '--display-name', $builderGroupName, '--mail-nickname', ($builderGroupName -replace '[^A-Za-z0-9_-]', ''),
+            '--description', 'Rayfin hackathon builders', '--force', 'true')
+        $parsedGroupId = [guid]::Empty
+        if (-not [guid]::TryParse([string] $group.id, [ref] $parsedGroupId) -or
+            $parsedGroupId -eq [guid]::Empty) {
+            throw 'Group creation did not return a valid object ID. Inspect Entra before retrying; do not create another group blindly.'
+        }
+        $BuilderGroupObjectId = $parsedGroupId
+        Write-Host "Created builder security group: $BuilderGroupObjectId. Retain this ID for recovery."
+        $groupSetting = "BUILDER_SECURITY_GROUP_OBJECT_ID=$BuilderGroupObjectId"
+        if ($envText -match '(?m)^[ \t]*BUILDER_SECURITY_GROUP_OBJECT_ID[ \t]*=') {
+            $envText = $envText -replace '(?m)^[ \t]*BUILDER_SECURITY_GROUP_OBJECT_ID[ \t]*=.*$', $groupSetting
+        }
+        else {
+            $envText = $envText.TrimEnd([char[]] "`r`n") + [Environment]::NewLine + $groupSetting + [Environment]::NewLine
+        }
+        try {
+            [IO.File]::WriteAllText((Resolve-Path -LiteralPath $EnvFile).ProviderPath, $envText, [Text.UTF8Encoding]::new($false))
+        }
+        catch {
+            throw "Group $BuilderGroupObjectId was created, but its ID could not be saved in $EnvFile. Save BUILDER_SECURITY_GROUP_OBJECT_ID=$BuilderGroupObjectId there before retrying. $($_.Exception.Message)"
+        }
+    }
+    $group = Invoke-AzureCli -Arguments @('ad', 'group', 'show', '--group', $BuilderGroupObjectId.ToString())
+    if ($group.id -ne $BuilderGroupObjectId.ToString() -or $group.securityEnabled -ne $true -or
+        $group.mailEnabled -ne $false -or $group.isAssignableToRole -eq $true) {
+        throw 'The saved builder group must be a non-mail-enabled Entra security group, not a role-assignable group. No workspace or role access was changed.'
+    }
+    if ($ConsumerGroupObjectId -eq $BuilderGroupObjectId) {
+        throw 'Use a separate consumer group; the builder group already has authoring permissions.'
+    }
 }
 
 $foundryUserRole = '53ca6127-db72-4b80-b1b0-d745d6d5456d'

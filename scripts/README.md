@@ -25,7 +25,15 @@ if (-not (Test-Path .\infra\main.parameters.local.json)) {
 }
 ```
 
-In `infra\.env`, fill in `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`; keep `AZURE_DEPLOYMENT_NAME=rayfin-hackathon` or choose a stable name. Use unquoted `KEY=VALUE` lines.
+In `infra\.env`, fill in `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`; keep `AZURE_DEPLOYMENT_NAME=rayfin-hackathon` or choose a stable name. Use unquoted `KEY=VALUE` lines. Choose the workspace and builder-group names there too:
+
+```text
+FABRIC_WORKSPACE_NAME=rayfin-hackathon
+BUILDER_SECURITY_GROUP_NAME=rayfin-hackathon-builders
+BUILDER_SECURITY_GROUP_OBJECT_ID=
+```
+
+If you already have `.env`, add these lines without replacing your existing settings. **Leave the group ID blank for a new environment**; access setup creates the security group and saves its ID automatically.
 
 In `infra\main.parameters.local.json`, replace `<ORGANIZER_UPN>` with your Fabric capacity administrator's tenant sign-in name. Review the supplied resource names, regions, Fabric SKU and model capacity. Confirm both models are available and have sufficient quota. Keep both local files out of Git.
 
@@ -49,8 +57,8 @@ This creates the resource group, Foundry account/project, two model deployments 
 
 | What you need | Details |
 |---|---|
-| Workspace name | Choose a name for the new workspace |
-| Builder group object ID | Existing Entra security group containing the participants; use its object ID, not a client ID |
+| Workspace/group names | Set `FABRIC_WORKSPACE_NAME` and `BUILDER_SECURITY_GROUP_NAME` in `infra\.env` |
+| Entra permissions | Read security groups and create one if the saved group ID is blank; tenant group-creation policy must permit this |
 | Fabric permissions | Tenant permission to create workspaces and capacity administrator/contributor access; capacity must be Active |
 | Azure permissions | Read the Foundry resources and read/create role assignments; Contributor alone cannot assign roles |
 
@@ -70,18 +78,27 @@ $accessParameters = @{
     TenantId = $deployment.AZURE_TENANT_ID
     FoundryProjectResourceId = $resources.foundryProjectResourceId.value
     CapacityResourceId = $resources.fabricCapacityResourceId.value
-    DisplayName = '<NEW_FABRIC_WORKSPACE_NAME>'
-    BuilderGroupObjectId = '<BUILDER_SECURITY_GROUP_OBJECT_ID>'
 }
 .\scripts\Set-HackathonAccess.ps1 @accessParameters -WhatIf
 ```
 
-Replace both placeholders before running. After reviewing the preview, apply the changes:
+The script reads workspace/group settings from `.env`. For a new group, `-WhatIf` previews its creation and the intended access; full workspace/access checks need the real group ID. No preview creates a group or changes `.env`.
+
+After reviewing the preview, apply the changes:
 
 ```powershell
 $access = .\scripts\Set-HackathonAccess.ps1 @accessParameters
 $access
 ```
+
+The group starts empty. Add each participant's existing Entra user object ID:
+
+```powershell
+az ad group member add --group $access.BuilderGroupObjectId `
+    --member-id '<PARTICIPANT_ENTRA_OBJECT_ID>'
+```
+
+You need group membership-management permission; this does not create user accounts or assign licenses. Allow membership propagation before testing.
 
 | Assignee | Access granted |
 |---|---|
@@ -95,12 +112,13 @@ Optionally add `ConsumerGroupObjectId = '<CONSUMER_SECURITY_GROUP_OBJECT_ID>'` t
 Save the returned **WorkspaceId**. For reruns or recovery, use it instead of creating another workspace:
 
 ```powershell
-$accessParameters.Remove('DisplayName')
 $accessParameters.WorkspaceId = '<SAVED_WORKSPACE_ID>'
 $access = .\scripts\Set-HackathonAccess.ps1 @accessParameters
 ```
 
-If setup fails, successful changes remain. Save any reported workspace ID, resolve the error and rerun by ID. Existing compatible access is preserved; incompatible roles stop for review.
+If setup fails, successful changes remain. The saved group ID prevents duplicate groups; save any reported workspace ID and rerun by ID. Existing compatible access is preserved; incompatible roles stop for review.
+
+To use an existing non-mail-enabled, non-role-assignable security group, put its verified object ID in `BUILDER_SECURITY_GROUP_OBJECT_ID`. Name collisions stop for review instead of adopting a group by name. Explicit `-DisplayName` and `-BuilderGroupObjectId` parameters still override the file; `-EnvFile` selects another settings file.
 
 **Do not run both workspace scripts.** `Set-HackathonAccess.ps1` calls `Set-HackathonWorkspace.ps1` automatically. Run the latter directly only for Fabric-only setup; it creates the workspace and membership but does not assign Foundry roles.
 

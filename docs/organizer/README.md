@@ -9,7 +9,7 @@ For the setup sequence and workspace-creation scripts, see the [script order](..
 | `infra/main.bicep` | Subscription deployment: dedicated resource group and the resources below |
 | `infra/resources.bicep` | Foundry account/project, GPT-6.2 Astra/Sol deployments, and Fabric capacity; no Azure RBAC assignments |
 | `scripts/Deploy-Hackathon.ps1` | Read deployment settings from `infra/.env` and Bicep parameters from JSON; preview by default or deploy with `-Deploy`, without a confirmation prompt |
-| `scripts/Set-HackathonAccess.ps1` | Separate access-setup command: assign Foundry roles and create/verify the Fabric workspace with builder-group Member access |
+| `scripts/Set-HackathonAccess.ps1` | Separate access setup: create/save the builder security group, assign Foundry roles and create/verify the Fabric workspace with group Member access |
 | `scripts/Set-HackathonWorkspace.ps1` | Fabric-only helper called by the access script; no need to run it separately |
 | `scripts/Set-HackathonSpaRegistration.ps1` | Create a single-tenant SPA and enterprise application, or update one by client ID; optional targeted admin consent |
 | `scripts/Add-HackathonSpaCallback.ps1` | Append a deployed app's exact HTTPS hosting root to that SPA's callbacks |
@@ -25,7 +25,7 @@ Have the organizer confirm:
 - The target tenant/subscription, a new resource group name, and a short lowercase alphanumeric naming prefix starting with a letter.
 - Foundry and Fabric regions. They can differ. Check Agent Service, Fabric IQ, Rayfin, and the exercise's Fabric workloads in those regions.
 - Fabric capacity SKU and model capacity units sized for participant concurrency, budget and quota. No SKU or model quota is assumed sufficient for the whole event.
-- An existing Entra **security group** containing the builders and organizers. Supply its **object ID**, not a client ID. Ensure memberships are effective before testing.
+- Workspace and builder **security-group** names in `infra\.env`. Access setup creates the group and saves its object ID there; optionally supply a verified existing group ID instead. Add builders/organizers to the group and ensure memberships are effective before testing.
 - Capacity administrator UPNs, including the organizer who runs workspace setup. These are user identities, not the builder group's object ID.
 
 Install the [local tools and Foundry Dev Pack](../setup/README.md), plus a current Azure CLI Bicep component (`az bicep version`). The scripts support Windows PowerShell 5.1 and PowerShell 7. Use your organization's approved installation process.
@@ -39,6 +39,8 @@ These templates target **Azure public cloud**, use Entra authentication only, an
 | Deploy Bicep | Create resource groups and the specified Azure resources; no RBAC-assignment write permission needed | Resource-deployment organizer; target subscription and resource group |
 | Register resource providers | Register `Microsoft.CognitiveServices` and `Microsoft.Fabric` if not already registered | Authorized subscription administrator |
 | Set Foundry access | Read the deployed Foundry resources and read/create the specified Azure role assignments; Contributor alone cannot assign roles | Access-setup organizer; Foundry account and project |
+| Create/read the builder group | Read security groups and create one under the tenant's group-creation policy; Azure RBAC alone is insufficient | Access-setup organizer; Entra tenant |
+| Add participants to the group | Manage membership of the builder security group | Group owner or authorized Entra administrator |
 | Create the Fabric workspace | Tenant permission to create workspaces and capacity administrator/contributor access | Access-setup organizer; Fabric tenant and target capacity |
 | Set existing workspace membership | Workspace Member or Admin, subject to Fabric's role-assignment rules | Access-setup organizer; target workspace |
 | Enable Fabric features and licenses | Authority to enable the required apps, functions/writeback, semantic-model and Fabric IQ features and assign licenses | Fabric / licensing administrator |
@@ -48,7 +50,7 @@ These templates target **Azure public cloud**, use Entra authentication only, an
 
 ### Participant permissions
 
-Add each participant to the builder security group. After resource deployment, run `scripts/Set-HackathonAccess.ps1` to apply these assignments:
+After resource deployment, run `scripts/Set-HackathonAccess.ps1` to create/reuse the builder security group and apply these assignments. Add each participant to the group afterward:
 
 | Assignee | Role | Scope | Purpose |
 |---|---|---|---|
@@ -99,7 +101,7 @@ if (-not (Test-Path .\infra\main.parameters.local.json)) {
 }
 ```
 
-In `infra\.env`, set `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` and `AZURE_DEPLOYMENT_NAME` using unquoted `KEY=VALUE` lines. The JSON example has pilot settings filled in; in `infra\main.parameters.local.json`, replace `<ORGANIZER_UPN>` and review the resource names, regions, `fabricSku` and `modelCapacity`. See the [short settings guide](../../infra/README.md#2-choose-your-settings).
+In `infra\.env`, set `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_DEPLOYMENT_NAME`, `FABRIC_WORKSPACE_NAME` and `BUILDER_SECURITY_GROUP_NAME` using unquoted `KEY=VALUE` lines. Leave `BUILDER_SECURITY_GROUP_OBJECT_ID` blank to create the group; access setup saves its ID for reruns. For an existing `.env`, add missing keys from the example without replacing existing values. The JSON example has pilot settings filled in; in `infra\main.parameters.local.json`, replace `<ORGANIZER_UPN>` and review the resource names, regions, `fabricSku` and `modelCapacity`. See the [short settings guide](../../infra/README.md#2-choose-your-settings).
 
 Load those settings and sign into the intended tenant:
 
@@ -120,9 +122,9 @@ Confirm both exact model names, versions, deployment SKUs and available quota in
 
 The example uses `westus3`, `F32` and `300` capacity units per model as pilot starting points, not a validated concurrency guarantee. The two deployments share the configured capacity value; Azure still applies each model's own quota/unit conversion.
 
-The JSON is a standard ARM/Bicep parameter file; deployment context belongs only in `.env`. If upgrading from the earlier combined JSON, copy the three context values into `.env`, remove the JSON's `deployment` section, and restore `$schema` and `contentVersion` as shown in the example. Preserve your resource parameters.
+The JSON is a standard ARM/Bicep parameter file; deployment context and workspace/group setup settings belong only in `.env`. If upgrading from the earlier combined JSON, copy the three context values into `.env`, remove the JSON's `deployment` section, and restore `$schema` and `contentVersion` as shown in the example. Preserve your resource parameters.
 
-Participant group IDs are **not Bicep parameters**. Supply the builder group and, optionally, a distinct runtime consumer group to the PowerShell access step below. See the permission tables above for all assignments.
+Participant group IDs are **not Bicep parameters**. Access setup reads/saves the builder ID in `.env`; optionally supply a distinct runtime consumer group to that command. See the permission tables above for all assignments.
 
 `infra/.env` and parameter/deployment-output files named `infra/*.local.json` are ignored by Git. Commit only the examples, not tenant-specific configuration, outputs or credentials.
 
@@ -150,7 +152,9 @@ If upgrading from the earlier Bicep version, remove `builderGroupObjectId` and `
 
 Run this **separately after deployment**, signed in as the authorized access-setup organizer. Select the target tenant/subscription first if using another account or terminal. The script requires the Foundry project and capacity to be in the same deployment subscription, verifies the deployed project identity, and checks existing Azure assignments before making changes.
 
-Supply one builder security group object ID for all assignments in the participant table above. The capacity's Azure resource ID is not its Fabric capacity GUID; the helper resolves the GUID through Fabric and verifies that the capacity is Active.
+The command reads workspace/group names from `.env`. If `BUILDER_SECURITY_GROUP_OBJECT_ID` is blank, it creates the builder group and saves the real ID before configuring access. Otherwise, it verifies the saved group. A name collision stops for explicit review rather than adopting an existing group. To reuse an existing non-mail-enabled, non-role-assignable security group, set its verified object ID in `.env`. Explicit `-DisplayName` and `-BuilderGroupObjectId` parameters remain supported; `-EnvFile` selects another settings file.
+
+The capacity's Azure resource ID is not its Fabric capacity GUID; the helper resolves the GUID through Fabric and verifies that the capacity is Active.
 
 Read the resource IDs from the completed deployment, then preview access setup. This lookup does not redeploy resources.
 
@@ -165,8 +169,6 @@ $accessParameters = @{
     TenantId = $deployment.AZURE_TENANT_ID
     FoundryProjectResourceId = $resources.foundryProjectResourceId.value
     CapacityResourceId = $resources.fabricCapacityResourceId.value
-    DisplayName = '<NEW_FABRIC_WORKSPACE_NAME>'
-    BuilderGroupObjectId = '<BUILDER_SECURITY_GROUP_OBJECT_ID>'
 }
 .\scripts\Set-HackathonAccess.ps1 @accessParameters -WhatIf
 ```
@@ -179,10 +181,16 @@ After reviewing the preview and obtaining access-change approval:
 $access = .\scripts\Set-HackathonAccess.ps1 @accessParameters
 ```
 
-Save the returned `WorkspaceId`. For recovery or subsequent runs, select the existing workspace explicitly:
+Save the returned `WorkspaceId`. The group starts empty; add participants using their existing Entra user object IDs:
 
 ```powershell
-$accessParameters.Remove('DisplayName')
+az ad group member add --group $access.BuilderGroupObjectId `
+    --member-id '<PARTICIPANT_ENTRA_OBJECT_ID>'
+```
+
+Repeat for each participant, using an identity with group membership-management permission. For recovery or subsequent runs, select the existing workspace explicitly:
+
+```powershell
 $accessParameters.WorkspaceId = '<SAVED_WORKSPACE_ID>'
 $access = .\scripts\Set-HackathonAccess.ps1 @accessParameters
 ```
@@ -197,9 +205,9 @@ $access = .\scripts\Set-HackathonAccess.ps1 @accessParameters
 | New participant added to the builder group | Inherits the group's assignments after propagation; no script rerun needed |
 | Workspace creator | Remains workspace Admin |
 
-`-WhatIf` makes no changes. Actual setup creates/verifies the Fabric workspace first, then adds missing Azure assignments and reads them back. The two services do **not** form a transaction: on failure, successful changes remain. Save any reported workspace ID and rerun by ID to complete only missing access. If capacity/RBAC propagation is incomplete, wait and rerun. On authorization/consent errors, resolve the organizer's permissions interactively; on throttling, respect the service's retry guidance. No mock workspace or identity fallback is used.
+`-WhatIf` makes no changes, including to `.env`. With a new group, it previews group creation and intended access; full workspace/access checks require the real group ID. Actual setup creates/verifies the group, creates/verifies the workspace, then adds missing Azure assignments and reads them back. These services do **not** form a transaction: on failure, successful changes remain. Retain the saved group ID and any reported workspace ID; rerun by workspace ID to complete only missing access. If saving the group ID fails, copy the reported ID into `.env` before retrying. If propagation is incomplete, wait and rerun. On authorization/consent errors, resolve the organizer's permissions interactively; on throttling, respect the service's retry guidance. No mock workspace or identity fallback is used.
 
-This command does not deploy Bicep, create users/groups, assign licenses, or configure the SPA.
+This command does not deploy Bicep, create users, add group members, assign licenses, or configure the SPA.
 
 ## 5. Create the shared Foundry SPA registration
 
