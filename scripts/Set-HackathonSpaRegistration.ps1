@@ -16,7 +16,6 @@ param(
     [guid] $TenantId,
 
     [Parameter(ParameterSetName = 'Create')]
-    [ValidateNotNullOrEmpty()]
     [string] $DisplayName,
 
     [Parameter(Mandatory, ParameterSetName = 'Update')]

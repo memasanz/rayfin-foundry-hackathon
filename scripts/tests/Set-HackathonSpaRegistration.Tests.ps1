@@ -27,6 +27,10 @@ function Reset-State {
         Grants = @()
         Calls = @()
         FailMethod = ''
+        FailPrincipalLookup = $false
+        FailConsent = $false
+        LockEnvOnAppCreate = $null
+        EnvironmentFileLock = $null
         Resource = @{
             id = 'foundry-object'
             appId = '33333333-3333-3333-3333-333333333333'
@@ -63,6 +67,11 @@ function az {
         $global:LASTEXITCODE = 1
         return
     }
+    if (($state.FailPrincipalLookup -and $url -match '/servicePrincipals\?\$filter=appId') -or
+        ($state.FailConsent -and $method -eq 'POST' -and $url -match '/oauth2PermissionGrants$')) {
+        $global:LASTEXITCODE = 1
+        return
+    }
     $result = $null
     switch -Regex ($url) {
         '/servicePrincipals\?\$filter=servicePrincipalNames' {
@@ -80,6 +89,10 @@ function az {
             $body | Add-Member -NotePropertyName passwordCredentials -NotePropertyValue @()
             $body | Add-Member -NotePropertyName keyCredentials -NotePropertyValue @()
             $state.App = $body
+            if ($state.LockEnvOnAppCreate) {
+                $state.EnvironmentFileLock = [IO.File]::Open($state.LockEnvOnAppCreate,
+                    [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            }
             $result = $body; break
         }
         '/applications[/\(]' {
@@ -204,3 +217,88 @@ $script:state.FailMethod = 'PATCH'
 Assert-Fails { & $registrationScript -TenantId $tenantId -ClientId $clientId -RedirectUri 'https://group.example/' } 'Azure CLI failed'
 Assert (@($script:state.Calls | Where-Object { $_.BodyFile -and (Test-Path -LiteralPath $_.BodyFile) }).Count -eq 0) 'A failed request left a body file.'
 Write-Host 'PASS: SPA creation, additive/idempotent updates, optional targeted consent, WhatIf, unsafe-input rejection and failure cleanup.'
+
+$envFile = Join-Path ([IO.Path]::GetTempPath()) ("hackathon SPA " + [guid]::NewGuid().ToString('N') + '.env')
+$envParameters = @{ TenantId = $tenantId; EnvFile = $envFile; GrantAdminConsent = $true }
+$envText = @"
+# Preserve workspace and group settings.
+AZURE_TENANT_ID=$tenantId
+FABRIC_WORKSPACE_ID=55555555-5555-5555-5555-555555555555
+BUILDER_SECURITY_GROUP_OBJECT_ID=66666666-6666-6666-6666-666666666666
+EVENT_SPA_DISPLAY_NAME=Event's SPA from env
+  EVENT_SPA_CLIENT_ID=
+"@
+function Write-TestEnvironment {
+    param([string] $Text = $envText)
+    [IO.File]::WriteAllText($envFile, $Text, [Text.UTF8Encoding]::new($false))
+}
+try {
+    Reset-State
+    Write-TestEnvironment
+    & $registrationScript @envParameters -WhatIf
+    Assert ($script:state.Calls.Count -eq 0 -and
+        (Get-Content -LiteralPath $envFile -Raw) -eq $envText) 'SPA preview reached Graph or changed settings.'
+    $result = & $registrationScript @envParameters
+    $savedText = Get-Content -LiteralPath $envFile -Raw
+    $savedSettings = $savedText | ConvertFrom-StringData
+    Assert ($result.ClientId -eq $clientId -and $result.AdminConsentVerified -and
+        $script:state.App.displayName -eq "Event's SPA from env") 'SPA name was not read from the environment or required consent was not verified.'
+    Assert ($savedSettings.EVENT_SPA_CLIENT_ID -eq $clientId -and
+        $savedSettings.FABRIC_WORKSPACE_ID -eq '55555555-5555-5555-5555-555555555555' -and
+        $savedSettings.BUILDER_SECURITY_GROUP_OBJECT_ID -eq '66666666-6666-6666-6666-666666666666' -and
+        $savedText.Contains('# Preserve workspace and group settings.')) 'Saving the client ID disturbed existing settings or comments.'
+    $callsBeforePreview = $script:state.Calls.Count
+    & $registrationScript @envParameters -WhatIf
+    Assert ($script:state.Calls.Count -eq $callsBeforePreview -and
+        (Get-Content -LiteralPath $envFile -Raw) -eq $savedText) 'A saved-ID SPA preview reached Graph or changed settings.'
+    $result = & $registrationScript @envParameters
+    Assert ($result.AdminConsentVerified -and $script:state.Grants.Count -eq 1 -and
+        @($script:state.Calls | Where-Object { $_.Method -eq 'POST' -and $_.Url -match '/applications$' }).Count -eq 1 -and
+        @($script:state.Calls | Where-Object { $_.Method -eq 'POST' -and $_.Url -match '/servicePrincipals$' }).Count -eq 1) 'A saved-ID rerun duplicated the registration, principal or consent.'
+
+    foreach ($failure in @('FailPrincipalLookup', 'FailConsent')) {
+        Reset-State
+        Write-TestEnvironment ($envText -replace '(?m)^[ \t]*EVENT_SPA_CLIENT_ID=.*$', '')
+        $script:state[$failure] = $true
+        Assert-Fails { & $registrationScript @envParameters } 'Azure CLI failed'
+        Assert (((Get-Content -LiteralPath $envFile -Raw | ConvertFrom-StringData).EVENT_SPA_CLIENT_ID) -eq $clientId) 'A partial SPA setup failure lost the new client ID.'
+        $script:state[$failure] = $false
+        $result = & $registrationScript @envParameters
+        Assert ($result.AdminConsentVerified -and
+            @($script:state.Calls | Where-Object { $_.Method -eq 'POST' -and $_.Url -match '/applications$' }).Count -eq 1) 'Recovery after a principal/consent failure created another registration or omitted consent.'
+    }
+
+    Reset-State
+    Write-TestEnvironment
+    $script:state.LockEnvOnAppCreate = $envFile
+    try {
+        Assert-Fails { & $registrationScript @envParameters } "EVENT_SPA_CLIENT_ID=$clientId"
+    }
+    finally {
+        if ($script:state.EnvironmentFileLock) { $script:state.EnvironmentFileLock.Dispose() }
+    }
+    Assert ($null -ne $script:state.App -and $null -eq $script:state.Principal -and
+        $script:state.Grants.Count -eq 0) 'Failure to save the real client ID continued setting up principal/consent.'
+    Write-TestEnvironment ($envText -replace 'EVENT_SPA_CLIENT_ID=', "EVENT_SPA_CLIENT_ID=$clientId")
+    $result = & $registrationScript @envParameters
+    Assert ($result.AdminConsentVerified -and
+        @($script:state.Calls | Where-Object { $_.Method -eq 'POST' -and $_.Url -match '/applications$' }).Count -eq 1) 'Manual client-ID recovery duplicated the registration.'
+
+    Reset-State
+    foreach ($invalidClientId in @('not-a-guid', '00000000-0000-0000-0000-000000000000')) {
+        Write-TestEnvironment ($envText -replace 'EVENT_SPA_CLIENT_ID=', "EVENT_SPA_CLIENT_ID=$invalidClientId")
+        Assert-Fails { & $registrationScript @envParameters } 'Set EVENT_SPA_CLIENT_ID'
+    }
+    foreach ($invalidName in @('', '<EVENT_SPA_DISPLAY_NAME>')) {
+        Write-TestEnvironment ($envText -replace "Event's SPA from env", $invalidName)
+        Assert-Fails { & $registrationScript @envParameters } 'Set EVENT_SPA_DISPLAY_NAME'
+    }
+    Write-TestEnvironment ($envText -replace $tenantId, '77777777-7777-7777-7777-777777777777')
+    Assert-Fails { & $registrationScript @envParameters } 'environment file tenant must match'
+    Assert ($script:state.Calls.Count -eq 0) 'Invalid SPA environment settings reached Graph.'
+    Assert (@($script:state.Calls | Where-Object { $_.BodyFile -and (Test-Path -LiteralPath $_.BodyFile) }).Count -eq 0) 'SPA environment setup left a request body file.'
+    Write-Host 'PASS: Environment SPA name, automatic client-ID persistence/reuse, required consent flow, safe previews and principal/consent/file-write recovery.'
+}
+finally {
+    Remove-Item -LiteralPath $envFile -Force
+}

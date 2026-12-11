@@ -27,15 +27,20 @@ if (-not (Test-Path .\infra\main.parameters.local.json)) {
 }
 ```
 
-In `infra\.env`, fill in `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`; keep `AZURE_DEPLOYMENT_NAME=rayfin-hackathon` or choose a stable name. Use unquoted `KEY=VALUE` lines. Choose the workspace and builder-group names there too:
+In `infra\.env`, fill in `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`; keep `AZURE_DEPLOYMENT_NAME=rayfin-hackathon` or choose a stable name. Use unquoted `KEY=VALUE` lines. Choose the workspace, builder-group and SPA names there too:
 
 ```text
 FABRIC_WORKSPACE_NAME=rayfin-hackathon
+FABRIC_WORKSPACE_ID=
 BUILDER_SECURITY_GROUP_NAME=rayfin-hackathon-builders
 BUILDER_SECURITY_GROUP_OBJECT_ID=
+EVENT_SPA_DISPLAY_NAME=rayfin-hackathon-spa
+EVENT_SPA_CLIENT_ID=
 ```
 
 Leave the group ID blank for a new environment.
+
+Leave workspace and SPA client IDs blank too; the scripts save and reuse them automatically.
 
 In `infra\main.parameters.local.json`, replace `<ORGANIZER_UPN>` with your Fabric capacity administrator's tenant sign-in name. Review the supplied resource names, regions, Fabric SKU and model capacity. Confirm both models are available and have sufficient quota. Keep both local files out of Git.
 
@@ -107,17 +112,18 @@ You need group membership-management permission; this does not create user accou
 | Builder group | Foundry Project Manager on the existing project |
 | Project managed identity | Foundry User on the account |
 
-Save the returned **WorkspaceId** for recovery. Run only `Set-HackathonAccess.ps1`; it calls the workspace helper automatically.
+The script saves `FABRIC_WORKSPACE_ID` in `.env` and reuses it on reruns. Run only `Set-HackathonAccess.ps1`; it calls the workspace helper automatically.
 
 ## 3. Create the shared SPA sign-in registration
 
-The **lab administrator** runs this, with permission to manage Entra app registrations and enterprise applications. Replace the display-name placeholder:
+The **lab administrator with tenant-wide consent authority** runs this step. The script reads `EVENT_SPA_DISPLAY_NAME` from `.env` and grants the required Foundry delegated consent:
 
 ```powershell
 $deployment = Get-Content .\infra\.env -Raw | ConvertFrom-StringData
 $spaParameters = @{
     TenantId = $deployment.AZURE_TENANT_ID
-    DisplayName = '<EVENT_SPA_DISPLAY_NAME>'
+    EnvFile = '.\infra\.env'
+    GrantAdminConsent = $true
 }
 .\scripts\Set-HackathonSpaRegistration.ps1 @spaParameters -WhatIf
 ```
@@ -129,16 +135,9 @@ $spa = .\scripts\Set-HackathonSpaRegistration.ps1 @spaParameters
 $spa
 ```
 
-Save the returned **ClientId**. This creates a single-tenant SPA using authorization code with PKCE and Foundry's delegated `user_impersonation` permission. No secret is needed. Callbacks are added after app deployment.
+The script saves `EVENT_SPA_CLIENT_ID` in `.env` and reuses it on reruns, including after a consent failure. It creates a single-tenant SPA using authorization code with PKCE and Foundry's delegated `user_impersonation` permission. No secret is needed. Callbacks are added after app deployment.
 
-For later updates, use `-ClientId` instead of `-DisplayName`; do not recreate the registration. If tenant-wide consent is needed, an authorized Entra administrator explicitly runs:
-
-```powershell
-.\scripts\Set-HackathonSpaRegistration.ps1 -TenantId $deployment.AZURE_TENANT_ID `
-    -ClientId '<CREATED_SPA_CLIENT_ID>' -GrantAdminConsent
-```
-
-Otherwise, user consent depends on tenant policy. Enable enterprise-app sign-in and assign users/groups if the tenant requires it. If the script reports a missing Foundry API enterprise application, the tenant administrator must enable that API before rerunning. Consent does not grant Foundry or Fabric data access.
+Enable enterprise-app sign-in and assign users/groups if the tenant requires it. If the script reports a missing Foundry API enterprise application, the tenant administrator must enable that API before rerunning. Consent does not grant Foundry or Fabric data access.
 
 ## 4. Build and deploy participant apps
 
@@ -148,12 +147,13 @@ Participants build and deploy their Rayfin apps into the workspace, then provide
 
 ## 5. Add each app's sign-in callback
 
-The **lab administrator** runs this after each app's hosting URL exists. If using a new terminal, reload `$deployment` as in step 3 and use the lab administrator's Azure CLI session. Replace both placeholders:
+The **lab administrator** runs this after each app's hosting URL exists, using their Azure CLI session. Reload the saved client ID and replace the hosting URL placeholder:
 
 ```powershell
+$deployment = Get-Content .\infra\.env -Raw | ConvertFrom-StringData
 $callbackParameters = @{
     TenantId = $deployment.AZURE_TENANT_ID
-    ClientId = '<CREATED_SPA_CLIENT_ID>'
+    ClientId = $deployment.EVENT_SPA_CLIENT_ID
     FabricEndpoint = '<ACTUAL_DEPLOYED_HTTPS_APP_HOSTING_URL>'
 }
 .\scripts\Add-HackathonSpaCallback.ps1 @callbackParameters -WhatIf

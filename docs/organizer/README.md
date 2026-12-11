@@ -11,7 +11,7 @@ For the setup sequence and workspace-creation scripts, see the [script order](..
 | `scripts/Deploy-Hackathon.ps1` | Read deployment settings from `infra/.env` and Bicep parameters from JSON; preview by default or deploy with `-Deploy`, without a confirmation prompt |
 | `scripts/Set-HackathonAccess.ps1` | Separate access setup: create/save the builder security group, assign Foundry roles and create/verify the Fabric workspace with group Member access |
 | `scripts/Set-HackathonWorkspace.ps1` | Fabric-only helper called by the access script; no need to run it separately |
-| `scripts/Set-HackathonSpaRegistration.ps1` | Create a single-tenant SPA and enterprise application, or update one by client ID; optional targeted admin consent |
+| `scripts/Set-HackathonSpaRegistration.ps1` | Create/update the shared SPA, save its client ID in `.env`, and grant the hackathon's required targeted admin consent |
 | `scripts/Add-HackathonSpaCallback.ps1` | Append a deployed app's exact HTTPS hosting root to that SPA's callbacks |
 
 **Deploy resources first, then run access setup separately.** Bicep provisions the Azure resources. The PowerShell access script handles Azure RBAC and Fabric workspace creation/membership. Separate Microsoft Graph scripts handle the SPA. Required permissions are listed below.
@@ -101,7 +101,7 @@ if (-not (Test-Path .\infra\main.parameters.local.json)) {
 }
 ```
 
-In `infra\.env`, set `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_DEPLOYMENT_NAME`, `FABRIC_WORKSPACE_NAME` and `BUILDER_SECURITY_GROUP_NAME` using unquoted `KEY=VALUE` lines. Leave `BUILDER_SECURITY_GROUP_OBJECT_ID` blank to create the group; access setup saves its ID for reruns. For an existing `.env`, add missing keys from the example without replacing existing values. The JSON example has pilot settings filled in; in `infra\main.parameters.local.json`, replace `<ORGANIZER_UPN>` and review the resource names, regions, `fabricSku` and `modelCapacity`. See the [short settings guide](../../infra/README.md#2-choose-your-settings).
+In `infra\.env`, set the tenant/subscription/deployment settings and choose `FABRIC_WORKSPACE_NAME`, `BUILDER_SECURITY_GROUP_NAME` and `EVENT_SPA_DISPLAY_NAME` using unquoted `KEY=VALUE` lines. Leave `FABRIC_WORKSPACE_ID`, `BUILDER_SECURITY_GROUP_OBJECT_ID` and `EVENT_SPA_CLIENT_ID` blank for a new environment; the setup scripts save and reuse these IDs. For an existing `.env`, add missing keys from the example without replacing existing values. The JSON example has pilot settings filled in; in `infra\main.parameters.local.json`, replace `<ORGANIZER_UPN>` and review the resource names, regions, `fabricSku` and `modelCapacity`. See the [short settings guide](../../infra/README.md#2-choose-your-settings).
 
 Load those settings and sign into the intended tenant:
 
@@ -154,7 +154,7 @@ Run this **separately after deployment**, signed in as the authorized access-set
 
 The command reads workspace/group names from `.env`. If `BUILDER_SECURITY_GROUP_OBJECT_ID` is blank, it creates the builder group and saves the real ID before configuring access. Otherwise, it verifies the saved group. A name collision stops for explicit review rather than adopting an existing group. To reuse an existing non-mail-enabled, non-role-assignable security group, set its verified object ID in `.env`. Explicit `-DisplayName` and `-BuilderGroupObjectId` parameters remain supported; `-EnvFile` selects another settings file.
 
-The capacity's Azure resource ID is not its Fabric capacity GUID; the helper resolves the GUID through Fabric and verifies that the capacity is Active.
+The capacity's Azure resource ID is not its Fabric capacity GUID; the helper resolves the GUID through Fabric and verifies that the capacity is Active. Workspace creation immediately saves `FABRIC_WORKSPACE_ID` in `.env`, before membership setup, so failed membership or Azure assignments can be retried without creating another workspace.
 
 Read the resource IDs from the completed deployment, then preview access setup. This lookup does not redeploy resources.
 
@@ -181,17 +181,16 @@ After reviewing the preview and obtaining access-change approval:
 $access = .\scripts\Set-HackathonAccess.ps1 @accessParameters
 ```
 
-Save the returned `WorkspaceId`. The group starts empty; add participants using their existing Entra user object IDs:
+The workspace ID is saved automatically. The group starts empty; add participants using their existing Entra user object IDs:
 
 ```powershell
 az ad group member add --group $access.BuilderGroupObjectId `
     --member-id '<PARTICIPANT_ENTRA_OBJECT_ID>'
 ```
 
-Repeat for each participant, using an identity with group membership-management permission. For recovery or subsequent runs, select the existing workspace explicitly:
+Repeat for each participant, using an identity with group membership-management permission. For recovery or subsequent runs, rerun the same command; it reads `FABRIC_WORKSPACE_ID` from `.env`:
 
 ```powershell
-$accessParameters.WorkspaceId = '<SAVED_WORKSPACE_ID>'
 $access = .\scripts\Set-HackathonAccess.ps1 @accessParameters
 ```
 
@@ -205,17 +204,28 @@ $access = .\scripts\Set-HackathonAccess.ps1 @accessParameters
 | New participant added to the builder group | Inherits the group's assignments after propagation; no script rerun needed |
 | Workspace creator | Remains workspace Admin |
 
-`-WhatIf` makes no changes, including to `.env`. With a new group, it previews group creation and intended access; full workspace/access checks require the real group ID. Actual setup creates/verifies the group, creates/verifies the workspace, then adds missing Azure assignments and reads them back. These services do **not** form a transaction: on failure, successful changes remain. Retain the saved group ID and any reported workspace ID; rerun by workspace ID to complete only missing access. If saving the group ID fails, copy the reported ID into `.env` before retrying. If propagation is incomplete, wait and rerun. On authorization/consent errors, resolve the organizer's permissions interactively; on throttling, respect the service's retry guidance. No mock workspace or identity fallback is used.
+`-WhatIf` makes no changes, including to `.env`. With a new group, it previews group creation and intended access; full workspace/access checks require the real group ID. Actual setup creates/verifies the group, creates/verifies the workspace, then adds missing Azure assignments and reads them back. These services do **not** form a transaction: on failure, successful changes remain. Rerun the same command to reuse saved IDs and complete missing access. If saving an ID fails, copy the reported setting into `.env` before retrying. If propagation is incomplete, wait and rerun. On authorization/consent errors, resolve the organizer's permissions interactively; on throttling, respect the service's retry guidance. No mock workspace or identity fallback is used.
 
 This command does not deploy Bicep, create users, add group members, assign licenses, or configure the SPA.
 
 ## 5. Create the shared Foundry SPA registration
 
-The **lab administrator**, not each participant, performs this section. Preview first, then rerun without `-WhatIf` after approval:
+The **lab administrator with tenant-wide consent authority**, not each participant, performs this section. Tenant-wide Foundry delegated consent is required for this hackathon; app ownership alone does not grant that authority. Preview first:
 
 ```powershell
-$spa = .\scripts\Set-HackathonSpaRegistration.ps1 -TenantId $deployment.AZURE_TENANT_ID `
-    -DisplayName '<EVENT_SPA_DISPLAY_NAME>' -WhatIf
+$deployment = Get-Content .\infra\.env -Raw | ConvertFrom-StringData
+$spaParameters = @{
+    TenantId = $deployment.AZURE_TENANT_ID
+    EnvFile = '.\infra\.env'
+    GrantAdminConsent = $true
+}
+.\scripts\Set-HackathonSpaRegistration.ps1 @spaParameters -WhatIf
+```
+
+Then create/configure the registration and grant the required consent:
+
+```powershell
+$spa = .\scripts\Set-HackathonSpaRegistration.ps1 @spaParameters
 ```
 
 | SPA setting | Value |
@@ -223,31 +233,23 @@ $spa = .\scripts\Set-HackathonSpaRegistration.ps1 -TenantId $deployment.AZURE_TE
 | Tenant / authentication | Single-tenant SPA; authorization code with PKCE; implicit grants disabled |
 | Delegated API permission | `https://ai.azure.com/user_impersonation` only |
 | Secret / certificate | None |
-| Tenant-wide consent | Admin explicitly opts in with `-GrantAdminConsent`; otherwise user consent depends on tenant policy |
+| Tenant-wide consent | Required; `GrantAdminConsent = $true` above grants Foundry's delegated scope |
 | Data and resource authorization | Consent does not grant Foundry RBAC or Fabric permissions |
 
-Creation without callbacks is intentional: app hosting URLs do not exist yet. Save the returned **ClientId** immediately.
+Creation without callbacks is intentional: app hosting URLs do not exist yet. The script reads `EVENT_SPA_DISPLAY_NAME` from `.env` and saves `EVENT_SPA_CLIENT_ID` immediately after creation, before enterprise-app/consent setup. Rerun the same command to reuse that ID and complete any failed setup.
 
 The script discovers the Foundry API and delegated scope from the target tenant rather than assuming scope IDs. If the Microsoft Foundry API enterprise application is absent, ask the tenant administrator to provision/enable that first-party API through the supported Foundry/Entra process, then rerun. The script does not create an arbitrary substitute API.
 
-To grant tenant-wide consent explicitly, an authorized administrator can run:
-
-```powershell
-.\scripts\Set-HackathonSpaRegistration.ps1 -TenantId $deployment.AZURE_TENANT_ID `
-    -ClientId '<CREATED_SPA_CLIENT_ID>' -GrantAdminConsent
-```
-
-The switch preserves existing granted scopes. Its requested consent is shown in the table above.
-
-Updates require `-ClientId`. A duplicate display name is rejected instead of guessing which app to modify. The scripts read back changes and preserve existing callbacks and unrelated API permissions. Run callback updates serially: Graph updates the whole callback array, so simultaneous organizer writes can race.
+The consent switch preserves existing granted scopes. Saved client IDs are reused automatically; explicit `-ClientId` is still supported. A duplicate display name without a saved ID is rejected instead of guessing which app to modify. If saving the client ID fails, copy the reported `EVENT_SPA_CLIENT_ID` setting into `.env` before retrying. The scripts read back changes and preserve existing callbacks and unrelated API permissions. Run callback updates serially: Graph updates the whole callback array, so simultaneous organizer writes can race.
 
 ## 6. Add each deployed app's callback
 
 The participant supplies their actual deployed Rayfin hosting URL to the **lab administrator**, who runs this only after that URL exists:
 
 ```powershell
+$deployment = Get-Content .\infra\.env -Raw | ConvertFrom-StringData
 .\scripts\Add-HackathonSpaCallback.ps1 -TenantId $deployment.AZURE_TENANT_ID `
-    -ClientId '<CREATED_SPA_CLIENT_ID>' `
+    -ClientId $deployment.EVENT_SPA_CLIENT_ID `
     -FabricEndpoint '<ACTUAL_DEPLOYED_HTTPS_APP_HOSTING_URL>' -WhatIf
 ```
 

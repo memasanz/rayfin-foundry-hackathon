@@ -33,8 +33,11 @@ Open `infra\.env` and fill in these **unquoted** `KEY=VALUE` lines:
 | `AZURE_SUBSCRIPTION_ID` | The Azure subscription to deploy into |
 | `AZURE_DEPLOYMENT_NAME` | Keep `rayfin-hackathon`, or choose a stable deployment name |
 | `FABRIC_WORKSPACE_NAME` | Name for the workspace created during access setup; example: `rayfin-hackathon` |
+| `FABRIC_WORKSPACE_ID` | Leave blank for a new environment; access setup saves and reuses the workspace ID |
 | `BUILDER_SECURITY_GROUP_NAME` | Name for the new participant security group; example: `rayfin-hackathon-builders` |
 | `BUILDER_SECURITY_GROUP_OBJECT_ID` | Leave blank to create the group; access setup saves its ID here for reruns. Set a verified existing security-group ID to reuse it |
+| `EVENT_SPA_DISPLAY_NAME` | Name for the shared sign-in registration; example: `rayfin-hackathon-spa` |
+| `EVENT_SPA_CLIENT_ID` | Leave blank for a new environment; SPA setup saves and reuses the client ID |
 
 The scripts read `.env` as data, not executable PowerShell. Blank lines and full-line `#` comments are allowed. If you already have `.env`, add any missing workspace/group lines from the example without replacing existing settings.
 
@@ -89,7 +92,7 @@ Keep the same names and settings for reruns; do not create another environment t
 | `Set-HackathonAccess.ps1` | Normal setup: create/save the builder group, create the workspace, grant Member access and assign Foundry roles |
 | `Set-HackathonWorkspace.ps1` | Fabric-only helper, called automatically by the access script; do not run both |
 
-Workspace/group names come from `.env`; you do not need to look up a group ID for a new environment. The organizer needs Entra group-creation permissions as well as Fabric/Azure access-management permissions. Use the [workspace setup commands](../scripts/README.md#2-create-the-fabric-workspace-and-grant-access) to read deployed resource IDs and run access setup. Add participants to the new group and save the returned workspace ID for reruns.
+Workspace/group names come from `.env`; you do not need to look up IDs for a new environment. Access setup saves the group/workspace IDs there and reuses them on reruns. The organizer needs Entra group-creation permissions as well as Fabric/Azure access-management permissions. Use the [workspace setup commands](../scripts/README.md#2-create-the-fabric-workspace-and-grant-access), then add participants to the new group.
 
 ### Why not Bicep?
 
@@ -99,6 +102,6 @@ Bicep could invoke a deployment script to call that API, but it would still need
 
 ## 6. Finish setup and control costs
 
-Continue with [admin-run SPA setup](../docs/organizer/README.md#5-create-the-shared-foundry-spa-registration), then the app exercises and callback registration. See the [script order](../scripts/README.md).
+Continue with [admin-run SPA setup](../docs/organizer/README.md#5-create-the-shared-foundry-spa-registration), including required tenant-wide consent, then the app exercises and callback registration. SPA setup reads its display name from `.env` and saves the client ID there. See the [script order](../scripts/README.md).
 
 **Capacity bills while active, even when nobody uses it.** Plan pause/resume times in Azure; these templates do not schedule them. Pausing interrupts Fabric workloads and can settle outstanding usage charges. Storage and model inference are billed separately.
