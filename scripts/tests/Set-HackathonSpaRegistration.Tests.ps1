@@ -27,6 +27,11 @@ function Reset-State {
         Grants = @()
         Calls = @()
         FailMethod = ''
+        CliError = ''
+        ResourceAliases = @('https://ai.azure.com', 'https://ai.azure.com/')
+        AlternateResource = $null
+        CmdLauncher = $false
+        PaginateResource = $false
         FailPrincipalLookup = $false
         FailConsent = $false
         LockEnvOnAppCreate = $null
@@ -44,6 +49,16 @@ function Reset-State {
     $global:HackathonSpaTestState = $script:state
 }
 
+function Get-Command {
+    [CmdletBinding()]
+    param([string] $Name)
+
+    if ($Name -eq 'az' -and $global:HackathonSpaTestState.CmdLauncher) {
+        return [pscustomobject] @{ Source = 'C:\Azure CLI\az.cmd' }
+    }
+    Microsoft.PowerShell.Core\Get-Command -Name $Name
+}
+
 # All Azure CLI calls are intercepted; these tests cannot access a live tenant.
 function az {
     $global:LASTEXITCODE = 0
@@ -54,7 +69,15 @@ function az {
     }
     Assert ($arguments[0] -eq 'rest') 'Unexpected Azure CLI command.'
     $method = $arguments[[Array]::IndexOf($arguments, '--method') + 1]
-    $url = [Uri]::UnescapeDataString($arguments[[Array]::IndexOf($arguments, '--url') + 1])
+    $cliUrl = $arguments[[Array]::IndexOf($arguments, '--url') + 1]
+    if ($state.CmdLauncher) {
+        Assert ($cliUrl.StartsWith('"') -and $cliUrl.EndsWith('"')) 'az.cmd received an unquoted Graph URL.'
+        $cliUrl = $cliUrl.Substring(1, $cliUrl.Length - 2)
+    }
+    else {
+        Assert (-not $cliUrl.StartsWith('"')) 'Literal quotes were passed to a non-CMD launcher.'
+    }
+    $url = [Uri]::UnescapeDataString($cliUrl)
     $bodyIndex = [Array]::IndexOf($arguments, '--body')
     $body = $null
     $bodyFile = $null
@@ -65,6 +88,7 @@ function az {
     $state.Calls += @{ Method = $method; Url = $url; BodyFile = $bodyFile }
     if ($method -eq $state.FailMethod) {
         $global:LASTEXITCODE = 1
+        if ($state.CliError) { Write-Error $state.CliError }
         return
     }
     if (($state.FailPrincipalLookup -and $url -match '/servicePrincipals\?\$filter=appId') -or
@@ -75,6 +99,27 @@ function az {
     $result = $null
     switch -Regex ($url) {
         '/servicePrincipals\?\$filter=servicePrincipalNames' {
+            if ($url -match '\bor\b') {
+                $global:LASTEXITCODE = 1
+                Write-Error 'Request_UnsupportedQuery: Unsupported Query.'
+                return
+            }
+            $alias = [regex]::Match($url, "eq '(https://ai\.azure\.com/?)'").Groups[1].Value
+            Assert ($alias -and $url.EndsWith("servicePrincipalNames/any(n:n eq '$alias')")) 'Unsupported service-principal query.'
+            $result = @{ value = @() }
+            if ($alias -in $state.ResourceAliases) {
+                $result.value = @($state.Resource)
+                if ($alias.EndsWith('/') -and $state.AlternateResource) {
+                    $result.value = @($state.AlternateResource)
+                }
+            }
+            if ($state.PaginateResource) {
+                $result.value = @()
+                $result['@odata.nextLink'] = 'https://graph.microsoft.com/v1.0/servicePrincipals?$skiptoken=page-2&$top=1'
+            }
+            break
+        }
+        '/servicePrincipals\?\$skiptoken=page-2&\$top=1$' {
             $result = @{ value = @($state.Resource) }; break
         }
         '/applications\?\$filter=displayName' {
@@ -217,6 +262,40 @@ $script:state.FailMethod = 'PATCH'
 Assert-Fails { & $registrationScript -TenantId $tenantId -ClientId $clientId -RedirectUri 'https://group.example/' } 'Azure CLI failed'
 Assert (@($script:state.Calls | Where-Object { $_.BodyFile -and (Test-Path -LiteralPath $_.BodyFile) }).Count -eq 0) 'A failed request left a body file.'
 Write-Host 'PASS: SPA creation, additive/idempotent updates, optional targeted consent, WhatIf, unsafe-input rejection and failure cleanup.'
+
+foreach ($alias in @('https://ai.azure.com', 'https://ai.azure.com/')) {
+    Reset-State
+    $script:state.ResourceAliases = @($alias)
+    $result = & $registrationScript -TenantId $tenantId -DisplayName 'Single Foundry audience'
+    Assert ($result.ClientId -eq $clientId) "Foundry discovery failed for $alias."
+}
+Reset-State
+$script:state.ResourceAliases = @()
+Assert-Fails { & $registrationScript -TenantId $tenantId -DisplayName 'No Foundry API' } 'found 0'
+Assert ($null -eq $script:state.App) 'A missing Foundry API did not stop creation.'
+Reset-State
+$script:state.AlternateResource = @{ id = 'different-foundry-object' }
+Assert-Fails { & $registrationScript -TenantId $tenantId -DisplayName 'Ambiguous Foundry API' } 'found 2'
+Assert ($null -eq $script:state.App) 'Distinct Foundry principals were silently combined.'
+Reset-State
+$script:state.FailMethod = 'POST'
+$script:state.CliError = 'ERROR: Request_BadRequest; request-id: test-request-123'
+Assert-Fails {
+    & $registrationScript -TenantId $tenantId -DisplayName 'CLI diagnostics'
+} 'Microsoft Graph POST /v1.0/applications*Request_BadRequest*test-request-123'
+Assert (@($script:state.Calls | Where-Object { $_.BodyFile -and (Test-Path -LiteralPath $_.BodyFile) }).Count -eq 0) 'Captured CLI errors prevented request-file cleanup.'
+Write-Host 'PASS: Supported exact Foundry filters, audience aliases, duplicate/ambiguous principals, and CLI operation/error/request-ID diagnostics.'
+
+Reset-State
+$script:state.CmdLauncher = $true
+$script:state.PaginateResource = $true
+$result = & $registrationScript -TenantId $tenantId -DisplayName 'Windows CLI quoting' -GrantAdminConsent
+Assert ($result.AdminConsentVerified) 'CMD launcher quoting prevented creation, consent or alternate-key read-back.'
+$result = & $registrationScript -TenantId $tenantId -ClientId $clientId -RedirectUri 'https://windows.example/'
+Assert ('https://windows.example/' -cin $result.RedirectUris -and
+    @($script:state.Calls | Where-Object { $_.Method -eq 'POST' -and $_.Url -match '/applications$' }).Count -eq 1) 'CMD launcher recovery created another registration or lost callbacks.'
+Assert (@($script:state.Calls | Where-Object { $_.Url -match '\$skiptoken=page-2&\$top=1' }).Count -gt 0) 'CMD launcher pagination was not exercised.'
+Write-Host 'PASS: CMD-launcher URL quoting protects alternate-key parentheses and paginated query separators during creation and recovery.'
 
 $envFile = Join-Path ([IO.Path]::GetTempPath()) ("hackathon SPA " + [guid]::NewGuid().ToString('N') + '.env')
 $envParameters = @{ TenantId = $tenantId; EnvFile = $envFile; GrantAdminConsent = $true }

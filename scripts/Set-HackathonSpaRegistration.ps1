@@ -83,11 +83,24 @@ function Save-SpaClientId {
 }
 
 function Invoke-AzureCli {
-    param([string[]] $Arguments)
+    param([string[]] $Arguments, [string] $Operation = 'Azure CLI command')
 
-    $output = & az @Arguments --only-show-errors --output json
-    if ($LASTEXITCODE -ne 0) {
-        throw "Azure CLI failed (exit $LASTEXITCODE). Check the error above, tenant sign-in and Entra permissions."
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $PSNativeCommandUseErrorActionPreference = $false
+        $output = @(& az @Arguments --only-show-errors --output json 2>&1)
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    if ($exitCode -ne 0) {
+        $details = ($output | ForEach-Object { $_.ToString() }) -join "`n"
+        if ([string]::IsNullOrWhiteSpace($details)) {
+            $details = 'Azure CLI returned no error details. Check tenant sign-in and Entra permissions.'
+        }
+        throw "Azure CLI failed (exit $exitCode; $Operation).`n$details"
     }
     if ($output) {
         ($output -join "`n") | ConvertFrom-Json
@@ -101,7 +114,12 @@ function Invoke-Graph {
         [hashtable] $Body
     )
 
-    $arguments = @('rest', '--method', $Method, '--url', $Url)
+    $cliUrl = ([Uri] $Url).AbsoluteUri
+    if ((Get-Command az -ErrorAction Stop).Source -match '\.(cmd|bat)$') {
+        # az.cmd forwards arguments through cmd.exe, which interprets URL metacharacters.
+        $cliUrl = '"' + $cliUrl + '"'
+    }
+    $arguments = @('rest', '--method', $Method, '--url', $cliUrl)
     $bodyFile = $null
     try {
         if ($Body) {
@@ -111,7 +129,7 @@ function Invoke-Graph {
                 [Text.UTF8Encoding]::new($false))
             $arguments += @('--headers', 'Content-Type=application/json', '--body', "@$bodyFile")
         }
-        Invoke-AzureCli -Arguments $arguments
+        Invoke-AzureCli -Arguments $arguments -Operation "Microsoft Graph $Method $(([Uri] $Url).AbsolutePath)"
     }
     finally {
         if ($bodyFile) {
@@ -131,7 +149,7 @@ function Get-GraphItems {
 }
 
 Get-Command az -ErrorAction Stop | Out-Null
-$account = Invoke-AzureCli -Arguments @('account', 'show')
+$account = Invoke-AzureCli -Arguments @('account', 'show') -Operation 'az account show'
 if ($account.tenantId -ne $TenantId.ToString()) {
     throw "Sign into the requested tenant first: az login --tenant $TenantId --allow-no-subscriptions"
 }
@@ -156,9 +174,13 @@ if ($GrantAdminConsent) { $action += ' and grant tenant-wide Foundry user_impers
 if (-not $PSCmdlet.ShouldProcess($target, $action)) { return }
 
 $graph = 'https://graph.microsoft.com/v1.0'
-$filter = [Uri]::EscapeDataString(
-    "servicePrincipalNames/any(n:n eq 'https://ai.azure.com' or n eq 'https://ai.azure.com/')")
-$resources = @(Get-GraphItems -Url "$graph/servicePrincipals?`$filter=$filter")
+$resources = @(
+    foreach ($audience in @('https://ai.azure.com', 'https://ai.azure.com/')) {
+        $filter = [Uri]::EscapeDataString("servicePrincipalNames/any(n:n eq '$audience')")
+        Get-GraphItems -Url "$graph/servicePrincipals?`$filter=$filter"
+    }
+)
+$resources = @($resources | Sort-Object -Property id -Unique)
 if ($resources.Count -ne 1) {
     throw "Expected one Foundry API service principal for https://ai.azure.com; found $($resources.Count). Ask the tenant admin to make the Foundry API available before rerunning."
 }
