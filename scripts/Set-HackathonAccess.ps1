@@ -180,7 +180,9 @@ if ($useGroupSettings) {
         }
         if (-not $PSCmdlet.ShouldProcess($builderGroupName, "Create builder security group and save its object ID in $EnvFile")) {
             if ($WhatIfPreference) {
-                Write-Host "Planned workspace: $DisplayName$WorkspaceId; builder group: $builderGroupName."
+                $workspaceTarget = $DisplayName
+                if ($WorkspaceId -ne [guid]::Empty) { $workspaceTarget = $WorkspaceId.ToString() }
+                Write-Host "Planned workspace: $workspaceTarget; builder group: $builderGroupName."
                 Write-Host 'After group creation: grant workspace Member, account Foundry User/OpenAI Contributor, project Foundry Project Manager, and runtime Foundry User.'
                 if ($ConsumerGroupObjectId -ne [guid]::Empty) {
                     Write-Host "Optional consumer group: $ConsumerGroupObjectId; project Foundry Agent Consumer only."

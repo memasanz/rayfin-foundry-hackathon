@@ -83,25 +83,6 @@ For a fresh environment, expect **six creates**: the resource group, Foundry acc
 
 Keep the same names and settings for reruns; do not create another environment to recover from a partial failure.
 
-## 5. Create the Fabric workspace
+## Next: run the setup scripts
 
-**After Azure deployment, run `scripts\Set-HackathonAccess.ps1`.** It creates the workspace on your capacity and sets participant access.
-
-| Script | Purpose |
-|---|---|
-| `Set-HackathonAccess.ps1` | Normal setup: create/save the builder group, create the workspace, grant Member access and assign Foundry roles |
-| `Set-HackathonWorkspace.ps1` | Fabric-only helper, called automatically by the access script; do not run both |
-
-Workspace/group names come from `.env`; you do not need to look up IDs for a new environment. Access setup saves the group/workspace IDs there and reuses them on reruns. The organizer needs Entra group-creation permissions as well as Fabric/Azure access-management permissions. Use the [workspace setup commands](../scripts/README.md#2-create-the-fabric-workspace-and-grant-access), then add participants to the new group.
-
-### Why not Bicep?
-
-Bicep deploys the Azure [Fabric capacity resource](https://learn.microsoft.com/azure/templates/microsoft.fabric/capacities). There is no native ARM workspace resource; workspace creation uses the separate [Fabric REST API](https://learn.microsoft.com/rest/api/fabric/core/workspaces/create-workspace).
-
-Bicep could invoke a deployment script to call that API, but it would still need Fabric authentication and permissions. We keep that work in PowerShell instead.
-
-## 6. Finish setup and control costs
-
-Continue with [admin-run SPA setup](../docs/organizer/README.md#5-create-the-shared-foundry-spa-registration), including required tenant-wide consent, then the app exercises and callback registration. SPA setup reads its display name from `.env` and saves the client ID there. See the [script order](../scripts/README.md).
-
-**Capacity bills while active, even when nobody uses it.** Plan pause/resume times in Azure; these templates do not schedule them. Pausing interrupts Fabric workloads and can settle outstanding usage charges. Storage and model inference are billed separately.
+After deployment, continue with [script setup](../scripts/README.md#2-create-the-fabric-workspace-and-grant-access) to create the Fabric workspace, grant access, and configure SPA sign-in and callbacks.
