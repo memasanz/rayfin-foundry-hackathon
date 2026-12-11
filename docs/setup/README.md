@@ -2,6 +2,8 @@
 
 **Organizers:** provision the shared resources and SPA registration with the [fresh-environment setup guide](../organizer/README.md) before participants start.
 
+Confirm [required permissions and licensing](../../README.md#required-permissions-and-licensing) before installing tools, including Power BI Pro/PPU and access to your chosen coding assistant.
+
 1. [Local](#local-tools)
 2. [Fabric](#fabric-tools)
 3. [Foundry](#foundry-tools)

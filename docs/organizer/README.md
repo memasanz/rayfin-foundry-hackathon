@@ -20,6 +20,8 @@ For the setup sequence and workspace-creation scripts, see the [script order](..
 
 Use an existing Entra tenant and Azure subscription. Creating a tenant, inviting participants, assigning licenses and changing tenant policies are not automated.
 
+Confirm the [required licenses and subscriptions](../../README.md#licenses-and-subscriptions), including each builder's Power BI Pro/PPU and coding-assistant access, before the event.
+
 Have the organizer confirm:
 
 - The target tenant/subscription, a new resource group name, and a short lowercase alphanumeric naming prefix starting with a letter.
