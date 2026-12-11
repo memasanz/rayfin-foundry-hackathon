@@ -53,6 +53,8 @@ function Reset-State {
         GroupCalls = @()
         GroupCreateAttempts = 0
         FailGroupCreate = $false
+        LockEnvOnWorkspaceCreate = $null
+        EnvironmentFileLock = $null
         Capacity = @{ id = $capacityId; state = 'Active'; azureResourceId = $capacityResourceId }
     }
     $global:HackathonWorkspaceTestState = $script:state
@@ -154,6 +156,10 @@ function az {
             if ($method -eq 'POST') {
                 Assert ($body.capacityId -eq $state.Capacity.id) 'Workspace was not created on the selected capacity.'
                 $state.Workspace = @{ id = $state.WorkspaceId; displayName = $body.displayName; capacityId = $body.capacityId }
+                if ($state.LockEnvOnWorkspaceCreate) {
+                    $state.EnvironmentFileLock = [IO.File]::Open($state.LockEnvOnWorkspaceCreate,
+                        [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+                }
                 $result = $state.Workspace
             }
             else {
@@ -278,6 +284,7 @@ AZURE_TENANT_ID=$tenantId
 AZURE_SUBSCRIPTION_ID=55555555-5555-5555-5555-555555555555
 AZURE_DEPLOYMENT_NAME=event
 FABRIC_WORKSPACE_NAME=Workspace from env
+FABRIC_WORKSPACE_ID=
 BUILDER_SECURITY_GROUP_NAME=Event builders
   BUILDER_SECURITY_GROUP_OBJECT_ID=
 "@
@@ -298,20 +305,57 @@ try {
     $savedText = Get-Content -LiteralPath $envFile -Raw
     $savedSettings = $savedText | ConvertFrom-StringData
     Assert ($savedSettings.BUILDER_SECURITY_GROUP_OBJECT_ID -eq $groupId -and
-        $savedSettings.AZURE_DEPLOYMENT_NAME -eq 'event' -and $savedText.Contains('# Preserve settings and comments.')) 'Group ID was not saved without disturbing other settings.'
-    & $accessScript @envParameters -WorkspaceId $workspaceId -WhatIf
+        $savedSettings.FABRIC_WORKSPACE_ID -eq $workspaceId -and
+        $savedSettings.AZURE_DEPLOYMENT_NAME -eq 'event' -and $savedText.Contains('# Preserve settings and comments.')) 'Group/workspace IDs were not saved without disturbing other settings.'
+    & $accessScript @envParameters -WhatIf
     Assert ((Get-Content -LiteralPath $envFile -Raw) -eq $savedText -and
         $script:state.GroupCreateAttempts -eq 1) 'Saved-ID preview changed settings or created a group.'
-    $result = & $accessScript @envParameters -WorkspaceId $workspaceId
+    $result = & $accessScript @envParameters
     Assert ($script:state.GroupCreateAttempts -eq 1 -and $script:state.AzureCreateAttempts -eq 4) 'A saved-ID rerun duplicated the group or roles.'
+    Assert (@($script:state.Calls | Where-Object { $_.Method -eq 'POST' -and $_.Url -match '/workspaces$' }).Count -eq 1) 'Automatic ID reuse created another workspace.'
+    $script:state.Workspace.capacityId = '66666666-6666-6666-6666-666666666666'
+    Assert-Fails { & $accessScript @envParameters } 'not assigned to the requested capacity'
+    Assert (@($script:state.Calls | Where-Object { $_.Method -eq 'POST' -and $_.Url -match '/workspaces$' }).Count -eq 1 -and
+        $script:state.AzureCreateAttempts -eq 4) 'A mismatched saved workspace triggered fallback creation or new grants.'
 
     Reset-State
-    Write-TestEnvironment ($envText -replace '(?m)^[ \t]*BUILDER_SECURITY_GROUP_OBJECT_ID=.*$', '')
+    Write-TestEnvironment ($envText -replace '(?m)^[ \t]*(BUILDER_SECURITY_GROUP_OBJECT_ID|FABRIC_WORKSPACE_ID)=.*$', '')
     $script:state.FailAzureCreateAt = 2
     Assert-Fails { & $accessScript @envParameters } 'Azure CLI failed'
-    Assert (((Get-Content -LiteralPath $envFile -Raw | ConvertFrom-StringData).BUILDER_SECURITY_GROUP_OBJECT_ID) -eq $groupId) 'A partial failure lost the created group ID.'
-    $result = & $accessScript @envParameters -WorkspaceId $workspaceId
+    $partialSettings = Get-Content -LiteralPath $envFile -Raw | ConvertFrom-StringData
+    Assert ($partialSettings.BUILDER_SECURITY_GROUP_OBJECT_ID -eq $groupId -and
+        $partialSettings.FABRIC_WORKSPACE_ID -eq $workspaceId) 'A partial failure lost the created group/workspace IDs.'
+    $result = & $accessScript @envParameters
     Assert ($script:state.GroupCreateAttempts -eq 1 -and $result.AzureRoleAssignmentsVerified -eq 4) 'Recovery recreated the group or failed to finish access.'
+
+    Reset-State
+    Write-TestEnvironment
+    $script:state.FailRoles = $true
+    Assert-Fails { & $accessScript @envParameters } 'Azure CLI failed'
+    $partialSettings = Get-Content -LiteralPath $envFile -Raw | ConvertFrom-StringData
+    Assert ($partialSettings.FABRIC_WORKSPACE_ID -eq $workspaceId -and $script:state.AzureCreateAttempts -eq 0) 'A Fabric membership failure lost the new workspace ID or granted Foundry access.'
+    $script:state.FailRoles = $false
+    $result = & $accessScript @envParameters
+    Assert ($result.BuilderWorkspaceRole -eq 'Member' -and
+        @($script:state.Calls | Where-Object { $_.Method -eq 'POST' -and $_.Url -match '/workspaces$' }).Count -eq 1) 'Automatic recovery after membership failure duplicated the workspace.'
+
+    Reset-State
+    Write-TestEnvironment ($envText -replace 'BUILDER_SECURITY_GROUP_OBJECT_ID=', "BUILDER_SECURITY_GROUP_OBJECT_ID=$groupId")
+    $script:state.GroupExists = $true
+    $script:state.LockEnvOnWorkspaceCreate = $envFile
+    try {
+        Assert-Fails { & $accessScript @envParameters } "FABRIC_WORKSPACE_ID=$workspaceId"
+    }
+    finally {
+        if ($script:state.EnvironmentFileLock) { $script:state.EnvironmentFileLock.Dispose() }
+    }
+    Assert ($null -ne $script:state.Workspace -and $script:state.Roles.Count -eq 0 -and
+        $script:state.AzureCreateAttempts -eq 0) 'Failure to save the workspace ID continued granting access.'
+    Write-TestEnvironment (($envText -replace 'BUILDER_SECURITY_GROUP_OBJECT_ID=', "BUILDER_SECURITY_GROUP_OBJECT_ID=$groupId") `
+        -replace 'FABRIC_WORKSPACE_ID=', "FABRIC_WORKSPACE_ID=$workspaceId")
+    $result = & $accessScript @envParameters
+    Assert ($result.AzureRoleAssignmentsVerified -eq 4 -and
+        @($script:state.Calls | Where-Object { $_.Method -eq 'POST' -and $_.Url -match '/workspaces$' }).Count -eq 1) 'Recovery after a workspace-ID save failure created another workspace.'
 
     foreach ($count in @(1, 2)) {
         Reset-State
@@ -359,6 +403,10 @@ try {
     Assert-Fails { & $accessScript @envParameters } 'valid, nonempty GUID'
     Write-TestEnvironment ($envText -replace 'Workspace from env', '<WORKSPACE_NAME>')
     Assert-Fails { & $accessScript @envParameters } 'Set FABRIC_WORKSPACE_NAME'
+    foreach ($invalidWorkspaceId in @('not-a-guid', '00000000-0000-0000-0000-000000000000')) {
+        Write-TestEnvironment ($envText -replace 'FABRIC_WORKSPACE_ID=', "FABRIC_WORKSPACE_ID=$invalidWorkspaceId")
+        Assert-Fails { & $accessScript @envParameters } 'Set FABRIC_WORKSPACE_ID'
+    }
     Write-TestEnvironment ($envText -replace 'Event builders', '<GROUP_NAME>')
     Assert-Fails { & $accessScript @envParameters } 'Set BUILDER_SECURITY_GROUP_NAME'
     Write-TestEnvironment ($envText -replace $tenantId, '77777777-7777-7777-7777-777777777777')
@@ -376,7 +424,7 @@ try {
     $script:state.ProjectIdentityId = $null
     Assert-Fails { & $accessScript @envParameters } 'managed identity could not be verified'
     Assert ($script:state.GroupCalls.Count -eq 0) 'Invalid infrastructure created a security group.'
-    Write-Host 'PASS: Environment workspace/group names, group creation and saved-ID reuse, read-only previews, collision/type validation, and partial-failure recovery.'
+    Write-Host 'PASS: Environment workspace/group names, automatic ID persistence/reuse, read-only previews, collision/type validation, and partial-failure/file-write recovery.'
 }
 finally {
     Remove-Item -LiteralPath $envFile -Force

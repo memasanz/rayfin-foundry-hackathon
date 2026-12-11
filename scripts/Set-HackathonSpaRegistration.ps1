@@ -7,25 +7,81 @@ Requires Azure CLI and an organizer signed into the supplied tenant. Creates no
 secrets, Azure resources, or Fabric/Foundry items. Tenant-wide admin consent is
 opt-in and applies only to Foundry user_impersonation. Existing callbacks and
 unrelated permissions are preserved. Adapted from rayfin-hackathon-starter.
+When using EnvFile or omitting DisplayName/ClientId, reads the SPA name/client ID
+from infra\.env and saves newly created client IDs there for safe reruns.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Create', SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)]
     [guid] $TenantId,
 
-    [Parameter(Mandatory, ParameterSetName = 'Create')]
+    [Parameter(ParameterSetName = 'Create')]
     [ValidateNotNullOrEmpty()]
     [string] $DisplayName,
 
     [Parameter(Mandatory, ParameterSetName = 'Update')]
-    [guid] $ClientId,
+    [ValidateScript({ $_ -ne [guid]::Empty })]
+    [guid] $ClientId = [guid]::Empty,
 
     [string[]] $RedirectUri = @(),
 
-    [switch] $GrantAdminConsent
+    [switch] $GrantAdminConsent,
+
+    [string] $EnvFile = (Join-Path (Split-Path $PSScriptRoot -Parent) 'infra\.env')
 )
 
 $ErrorActionPreference = 'Stop'
+$useSpaSettings = -not ($PSBoundParameters.ContainsKey('DisplayName') -or $PSBoundParameters.ContainsKey('ClientId'))
+$useEnvSettings = $useSpaSettings -or $PSBoundParameters.ContainsKey('EnvFile')
+if ($useEnvSettings) {
+    if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) {
+        throw "Create $EnvFile from infra\.env.example and fill in the setup settings."
+    }
+    $settings = Get-Content -LiteralPath $EnvFile -Raw | ConvertFrom-StringData
+    if ($settings.AZURE_TENANT_ID -ne $TenantId.ToString()) {
+        throw 'The environment file tenant must match TenantId before reading SPA settings.'
+    }
+    if ($useSpaSettings) {
+        $savedClientId = [string] $settings.EVENT_SPA_CLIENT_ID
+        if (-not [string]::IsNullOrWhiteSpace($savedClientId)) {
+            $parsedClientId = [guid]::Empty
+            if (-not [guid]::TryParse($savedClientId, [ref] $parsedClientId) -or $parsedClientId -eq [guid]::Empty) {
+                throw 'Set EVENT_SPA_CLIENT_ID to the saved client GUID, or leave it blank for a new registration.'
+            }
+            $ClientId = $parsedClientId
+        }
+        else {
+            $DisplayName = [string] $settings.EVENT_SPA_DISPLAY_NAME
+        }
+    }
+}
+if ($ClientId -eq [guid]::Empty -and
+    ([string]::IsNullOrWhiteSpace($DisplayName) -or $DisplayName.Length -gt 256 -or $DisplayName -match '[<>\r\n]')) {
+    throw 'Set EVENT_SPA_DISPLAY_NAME in the environment file, or supply a valid DisplayName (1-256 characters, no placeholders).'
+}
+
+function Save-SpaClientId {
+    try {
+        $envText = Get-Content -LiteralPath $EnvFile -Raw
+        $currentSettings = $envText | ConvertFrom-StringData
+        if ($currentSettings.AZURE_TENANT_ID -ne $TenantId.ToString()) {
+            throw 'The environment file tenant changed during setup.'
+        }
+        if ($currentSettings.EVENT_SPA_CLIENT_ID -eq $ClientId.ToString()) { return }
+        $setting = "EVENT_SPA_CLIENT_ID=$ClientId"
+        $pattern = '(?m)^[ \t]*EVENT_SPA_CLIENT_ID[ \t]*=.*$'
+        if ($envText -match $pattern) {
+            $envText = $envText -replace $pattern, $setting
+        }
+        else {
+            $envText = $envText.TrimEnd([char[]] "`r`n") + [Environment]::NewLine + $setting + [Environment]::NewLine
+        }
+        [IO.File]::WriteAllText((Resolve-Path -LiteralPath $EnvFile).ProviderPath, $envText, [Text.UTF8Encoding]::new($false))
+    }
+    catch {
+        throw "Cannot save EVENT_SPA_CLIENT_ID in $EnvFile. Existing resources remain. Save EVENT_SPA_CLIENT_ID=$ClientId there before retrying. $($_.Exception.Message)"
+    }
+}
 
 function Invoke-AzureCli {
     param([string[]] $Arguments)
@@ -95,7 +151,7 @@ $callbacks = @(
 )
 
 $target = $DisplayName
-if ($PSCmdlet.ParameterSetName -eq 'Update') { $target = $ClientId.ToString() }
+if ($ClientId -ne [guid]::Empty) { $target = $ClientId.ToString() }
 $action = 'Create/update single-tenant Foundry SPA and service principal'
 if ($GrantAdminConsent) { $action += ' and grant tenant-wide Foundry user_impersonation consent' }
 if (-not $PSCmdlet.ShouldProcess($target, $action)) { return }
@@ -116,7 +172,7 @@ if ($scopes.Count -ne 1) {
 }
 $scope = $scopes[0]
 
-if ($PSCmdlet.ParameterSetName -eq 'Create') {
+if ($ClientId -eq [guid]::Empty) {
     $nameFilter = [Uri]::EscapeDataString("displayName eq '$($DisplayName.Replace("'", "''"))'")
     $matches = @(Get-GraphItems -Url "$graph/applications?`$filter=$nameFilter")
     if ($matches.Count -gt 0) {
@@ -136,8 +192,18 @@ if ($PSCmdlet.ParameterSetName -eq 'Create') {
             resourceAccess = @(@{ id = $scope.id; type = 'Scope' })
         })
     }
-    $ClientId = [guid] $app.appId
-    Write-Host "Created registration. Save ClientId $ClientId for later runs, including recovery after a failure."
+    $createdClientId = [guid]::Empty
+    if (-not [guid]::TryParse([string] $app.appId, [ref] $createdClientId) -or $createdClientId -eq [guid]::Empty) {
+        throw 'Registration creation did not return a valid client ID. Inspect Entra before retrying; do not create another registration blindly.'
+    }
+    $ClientId = $createdClientId
+    Write-Host "Created registration: $ClientId."
+    if ($useEnvSettings) {
+        Save-SpaClientId
+    }
+    else {
+        Write-Host "Save ClientId $ClientId for later runs, including recovery after a failure."
+    }
 }
 else {
     $app = Invoke-Graph -Method GET -Url "$graph/applications(appId='$ClientId')"
@@ -229,6 +295,8 @@ if ($GrantAdminConsent) {
         throw 'Foundry tenant-wide admin consent read-back validation failed.'
     }
 }
+
+if ($useEnvSettings) { Save-SpaClientId }
 
 [pscustomobject] @{
     TenantId = $TenantId.ToString()

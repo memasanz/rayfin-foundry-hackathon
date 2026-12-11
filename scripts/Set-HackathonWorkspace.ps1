@@ -6,6 +6,7 @@ Creates a Fabric workspace on the deployed capacity and grants builder-group mem
 Uses the signed-in organizer's delegated Fabric permissions through Azure CLI.
 Existing workspaces must be selected by ID and already be on the requested capacity;
 this script never moves workspaces, changes existing roles or removes access.
+The access wrapper uses OnWorkspaceCreated to save the ID before membership setup.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Create', SupportsShouldProcess)]
 param(
@@ -24,7 +25,9 @@ param(
     [guid] $WorkspaceId,
 
     [Parameter(Mandatory)]
-    [guid] $BuilderGroupObjectId
+    [guid] $BuilderGroupObjectId,
+
+    [scriptblock] $OnWorkspaceCreated
 )
 
 $ErrorActionPreference = 'Stop'
@@ -98,8 +101,19 @@ if ($PSCmdlet.ParameterSetName -eq 'Create') {
         capacityId = $capacity.id
         description = 'Northwind Rayfin and Foundry hackathon'
     }
-    $WorkspaceId = [guid] $workspace.id
-    Write-Host "Created workspace. Save WorkspaceId $WorkspaceId for later runs, including recovery after a failure."
+    $createdWorkspaceId = [guid]::Empty
+    if (-not [guid]::TryParse([string] $workspace.id, [ref] $createdWorkspaceId) -or
+        $createdWorkspaceId -eq [guid]::Empty) {
+        throw 'Workspace creation did not return a valid ID. Inspect Fabric before retrying; do not create another workspace blindly.'
+    }
+    $WorkspaceId = $createdWorkspaceId
+    Write-Host "Created workspace: $WorkspaceId."
+    if ($OnWorkspaceCreated) {
+        & $OnWorkspaceCreated $WorkspaceId
+    }
+    else {
+        Write-Host "Save WorkspaceId $WorkspaceId for later runs, including recovery after a failure."
+    }
 }
 elseif (-not $PSCmdlet.ShouldProcess($WorkspaceId, 'Verify workspace capacity and add builder group as Member')) {
     return

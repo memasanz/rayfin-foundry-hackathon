@@ -6,7 +6,8 @@ Sets up Foundry roles and Fabric workspace membership after resource deployment.
 Wraps Set-HackathonWorkspace.ps1 and Azure CLI role assignments. Creates a workspace
 or uses an explicit workspace ID, preserves existing access, and verifies changes.
 Reads the workspace and builder-group settings from infra\.env when not supplied.
-Creates the builder security group if needed and saves its ID in that file.
+Creates the builder security group if needed and saves group/workspace IDs in that
+file for automatic reuse, including recovery after partial failures.
 Does not deploy Azure resources, add group members, or configure the SPA.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Create', SupportsShouldProcess)]
@@ -29,7 +30,7 @@ param(
 
     [Parameter(Mandatory, ParameterSetName = 'Update')]
     [ValidateScript({ $_ -ne [guid]::Empty })]
-    [guid] $WorkspaceId,
+    [guid] $WorkspaceId = [guid]::Empty,
 
     [ValidateScript({ $_ -ne [guid]::Empty })]
     [guid] $BuilderGroupObjectId = [guid]::Empty,
@@ -41,17 +42,29 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $useGroupSettings = -not $PSBoundParameters.ContainsKey('BuilderGroupObjectId')
-if ($useGroupSettings -or ($PSCmdlet.ParameterSetName -eq 'Create' -and -not $DisplayName)) {
+$useWorkspaceSettings = -not ($PSBoundParameters.ContainsKey('DisplayName') -or $PSBoundParameters.ContainsKey('WorkspaceId'))
+$useEnvSettings = $useGroupSettings -or $useWorkspaceSettings -or $PSBoundParameters.ContainsKey('EnvFile')
+if ($useEnvSettings) {
     if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) {
         throw "Create $EnvFile from infra\.env.example and fill in the setup settings."
     }
-    $envText = Get-Content -LiteralPath $EnvFile -Raw
-    $settings = $envText | ConvertFrom-StringData
+    $settings = Get-Content -LiteralPath $EnvFile -Raw | ConvertFrom-StringData
     if ($settings.AZURE_TENANT_ID -ne $TenantId.ToString()) {
         throw 'The environment file tenant must match TenantId before reading workspace/group settings.'
     }
-    if ($PSCmdlet.ParameterSetName -eq 'Create' -and -not $DisplayName) {
-        $DisplayName = [string] $settings.FABRIC_WORKSPACE_NAME
+    if ($useWorkspaceSettings) {
+        $savedWorkspaceId = [string] $settings.FABRIC_WORKSPACE_ID
+        if (-not [string]::IsNullOrWhiteSpace($savedWorkspaceId)) {
+            $parsedWorkspaceId = [guid]::Empty
+            if (-not [guid]::TryParse($savedWorkspaceId, [ref] $parsedWorkspaceId) -or
+                $parsedWorkspaceId -eq [guid]::Empty) {
+                throw 'Set FABRIC_WORKSPACE_ID to the saved workspace GUID, or leave it blank for a new workspace.'
+            }
+            $WorkspaceId = $parsedWorkspaceId
+        }
+        else {
+            $DisplayName = [string] $settings.FABRIC_WORKSPACE_NAME
+        }
     }
     if ($useGroupSettings) {
         $savedGroupId = [string] $settings.BUILDER_SECURITY_GROUP_OBJECT_ID
@@ -71,7 +84,7 @@ if ($useGroupSettings -or ($PSCmdlet.ParameterSetName -eq 'Create' -and -not $Di
         }
     }
 }
-if ($PSCmdlet.ParameterSetName -eq 'Create' -and
+if ($WorkspaceId -eq [guid]::Empty -and
     ([string]::IsNullOrWhiteSpace($DisplayName) -or $DisplayName.Length -gt 256 -or $DisplayName -match '[<>\r\n]')) {
     throw 'Set FABRIC_WORKSPACE_NAME in the environment file, or supply a valid DisplayName (1-256 characters, no placeholders).'
 }
@@ -86,6 +99,31 @@ function Invoke-AzureCli {
         $parsed = ($output -join "`n") | ConvertFrom-Json
         # Enumerate top-level JSON arrays consistently on Windows PowerShell 5.1.
         $parsed
+    }
+}
+
+function Save-EnvironmentSetting {
+    param([string] $Key, [string] $Value)
+
+    try {
+        $envText = Get-Content -LiteralPath $EnvFile -Raw
+        $currentSettings = $envText | ConvertFrom-StringData
+        if ($currentSettings.AZURE_TENANT_ID -ne $TenantId.ToString()) {
+            throw 'The environment file tenant changed during setup.'
+        }
+        if ($currentSettings[$Key] -eq $Value) { return }
+        $setting = "$Key=$Value"
+        $pattern = '(?m)^[ \t]*' + [regex]::Escape($Key) + '[ \t]*=.*$'
+        if ($envText -match $pattern) {
+            $envText = $envText -replace $pattern, $setting
+        }
+        else {
+            $envText = $envText.TrimEnd([char[]] "`r`n") + [Environment]::NewLine + $setting + [Environment]::NewLine
+        }
+        [IO.File]::WriteAllText((Resolve-Path -LiteralPath $EnvFile).ProviderPath, $envText, [Text.UTF8Encoding]::new($false))
+    }
+    catch {
+        throw "Cannot save $Key in $EnvFile. Existing resources remain. Save $Key=$Value there before retrying. $($_.Exception.Message)"
     }
 }
 
@@ -161,19 +199,7 @@ if ($useGroupSettings) {
         }
         $BuilderGroupObjectId = $parsedGroupId
         Write-Host "Created builder security group: $BuilderGroupObjectId. Retain this ID for recovery."
-        $groupSetting = "BUILDER_SECURITY_GROUP_OBJECT_ID=$BuilderGroupObjectId"
-        if ($envText -match '(?m)^[ \t]*BUILDER_SECURITY_GROUP_OBJECT_ID[ \t]*=') {
-            $envText = $envText -replace '(?m)^[ \t]*BUILDER_SECURITY_GROUP_OBJECT_ID[ \t]*=.*$', $groupSetting
-        }
-        else {
-            $envText = $envText.TrimEnd([char[]] "`r`n") + [Environment]::NewLine + $groupSetting + [Environment]::NewLine
-        }
-        try {
-            [IO.File]::WriteAllText((Resolve-Path -LiteralPath $EnvFile).ProviderPath, $envText, [Text.UTF8Encoding]::new($false))
-        }
-        catch {
-            throw "Group $BuilderGroupObjectId was created, but its ID could not be saved in $EnvFile. Save BUILDER_SECURITY_GROUP_OBJECT_ID=$BuilderGroupObjectId there before retrying. $($_.Exception.Message)"
-        }
+        Save-EnvironmentSetting -Key 'BUILDER_SECURITY_GROUP_OBJECT_ID' -Value $BuilderGroupObjectId.ToString()
     }
     $group = Invoke-AzureCli -Arguments @('ad', 'group', 'show', '--group', $BuilderGroupObjectId.ToString())
     if ($group.id -ne $BuilderGroupObjectId.ToString() -or $group.securityEnabled -ne $true -or
@@ -230,8 +256,14 @@ $workspaceParameters = @{
     BuilderGroupObjectId = $BuilderGroupObjectId
     Confirm = $false
 }
-if ($PSCmdlet.ParameterSetName -eq 'Create') { $workspaceParameters.DisplayName = $DisplayName }
-else { $workspaceParameters.WorkspaceId = $WorkspaceId }
+if ($WorkspaceId -ne [guid]::Empty) { $workspaceParameters.WorkspaceId = $WorkspaceId }
+else { $workspaceParameters.DisplayName = $DisplayName }
+if ($useEnvSettings) {
+    $workspaceParameters.OnWorkspaceCreated = {
+        param([guid] $CreatedWorkspaceId)
+        Save-EnvironmentSetting -Key 'FABRIC_WORKSPACE_ID' -Value $CreatedWorkspaceId.ToString()
+    }
+}
 $workspaceScript = Join-Path $PSScriptRoot 'Set-HackathonWorkspace.ps1'
 
 foreach ($grant in $missingGrants) {
@@ -244,6 +276,9 @@ if (-not $PSCmdlet.ShouldProcess($FoundryProjectResourceId,
 }
 
 $workspace = & $workspaceScript @workspaceParameters
+if ($useEnvSettings) {
+    Save-EnvironmentSetting -Key 'FABRIC_WORKSPACE_ID' -Value $workspace.WorkspaceId
+}
 foreach ($grant in $missingGrants) {
     Invoke-AzureCli -Arguments @('role', 'assignment', 'create',
         '--assignee-object-id', $grant.PrincipalId, '--assignee-principal-type', $grant.PrincipalType,
