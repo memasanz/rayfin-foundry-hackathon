@@ -2,6 +2,8 @@
 
 Run commands in **PowerShell from the repository root**, not this folder. You need Azure CLI, its Bicep component (`az bicep version`), and PowerShell 5.1 or later.
 
+Use an existing Azure CLI session signed into the configured tenant, with the permissions required for each step. The scripts check your sign-in and report any mismatch.
+
 **Azure resources already deployed? Start at step 2. A Fabric capacity is not a workspace.**
 
 | Step | What you do |
@@ -33,15 +35,14 @@ BUILDER_SECURITY_GROUP_NAME=rayfin-hackathon-builders
 BUILDER_SECURITY_GROUP_OBJECT_ID=
 ```
 
-If you already have `.env`, add these lines without replacing your existing settings. **Leave the group ID blank for a new environment**; access setup creates the security group and saves its ID automatically.
+Leave the group ID blank for a new environment.
 
 In `infra\main.parameters.local.json`, replace `<ORGANIZER_UPN>` with your Fabric capacity administrator's tenant sign-in name. Review the supplied resource names, regions, Fabric SKU and model capacity. Confirm both models are available and have sufficient quota. Keep both local files out of Git.
 
-Sign in, preview, then deploy:
+Preview, then deploy:
 
 ```powershell
 $deployment = Get-Content .\infra\.env -Raw | ConvertFrom-StringData
-az login --tenant $deployment.AZURE_TENANT_ID
 .\scripts\Deploy-Hackathon.ps1
 ```
 
@@ -62,11 +63,10 @@ This creates the resource group, Foundry account/project, two model deployments 
 | Fabric permissions | Tenant permission to create workspaces and capacity administrator/contributor access; capacity must be Active |
 | Azure permissions | Read the Foundry resources and read/create role assignments; Contributor alone cannot assign roles |
 
-Load the saved deployment settings and sign in as the authorized access-setup organizer. This also works in a new terminal:
+Use the authorized access-setup organizer's Azure CLI session. Load the saved deployment settings:
 
 ```powershell
 $deployment = Get-Content .\infra\.env -Raw | ConvertFrom-StringData
-az login --tenant $deployment.AZURE_TENANT_ID
 az account set --subscription $deployment.AZURE_SUBSCRIPTION_ID
 
 $resourcesJson = az deployment sub show --name $deployment.AZURE_DEPLOYMENT_NAME `
@@ -128,7 +128,6 @@ The **lab administrator** runs this, with permission to manage Entra app registr
 
 ```powershell
 $deployment = Get-Content .\infra\.env -Raw | ConvertFrom-StringData
-az login --tenant $deployment.AZURE_TENANT_ID --allow-no-subscriptions
 $spaParameters = @{
     TenantId = $deployment.AZURE_TENANT_ID
     DisplayName = '<EVENT_SPA_DISPLAY_NAME>'
@@ -162,7 +161,7 @@ Participants build and deploy their Rayfin apps into the workspace, then provide
 
 ## 5. Add each app's sign-in callback
 
-The **lab administrator** runs this after each app's hosting URL exists. Reload settings and sign in as in step 3 if using a new terminal. Replace both placeholders:
+The **lab administrator** runs this after each app's hosting URL exists. If using a new terminal, reload `$deployment` as in step 3 and use the lab administrator's Azure CLI session. Replace both placeholders:
 
 ```powershell
 $callbackParameters = @{
